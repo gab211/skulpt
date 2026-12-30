@@ -921,6 +921,16 @@ Sk.abstr.lookupSpecial = function (obj, pyName) {
 };
 Sk.exportSymbol("Sk.abstr.lookupSpecial", Sk.abstr.lookupSpecial);
 
+Sk.abstr.lookupAttr = function (obj, pyName) {
+    try {
+        return obj.tp$getattr(pyName);
+    } catch (e) {
+        if (!(e instanceof Sk.builtin.AttributeError)) {
+            throw e;
+        }
+    }
+};
+
 
 Sk.abstr.typeLookup = function (type_obj, pyName) {
     const res = type_obj.$typeLookup(pyName);
@@ -976,7 +986,7 @@ Sk.abstr.setUpInheritance = function (childName, child, parent, metaclass) {
     Object.setPrototypeOf(child, metaclass.prototype);
     Object.setPrototypeOf(child.prototype, parentproto);
     Object.defineProperties(child.prototype, {
-        sk$object: { value: child, writable: true },
+        sk$object: { value: true, writable: true },
         ob$type: { value: child, writable: true },
         tp$name: { value: childName, writable: true },
         tp$base: { value: parent, writable: true },
@@ -1095,9 +1105,18 @@ const op2shortcut = {
 const op2shortcutEntries = Object.entries(op2shortcut);
 
 function _set_up_richcompare_wrappers(slots) {
+    const richcompare = slots.tp$richcompare;
     op2shortcutEntries.forEach(([op, shortcut]) => {
         slots[shortcut] = function (other) {
-            return this.tp$richcompare(other, op);
+            // Keep this bound to the defining type's tp$richcompare.
+            // See test_object_ne_on_tuple_subclass_uses_object_slot in test/unit3/test_skulpt_bugs.py
+            // for the regression this avoids.
+            // Previous code used `this.tp$richcompare(other, op)`.
+            // That walks the prototype chain to resolve the instance's current tp$richcompare slot
+            // which breaks in the test case above:
+            // - a tuple subclass sets __ne__ to object.__ne__
+            // - instance.ob$ne -> object.prototype.ob$ne -> this.tp$richcompare -> tuple.prototype.tp$richcompare
+            return richcompare.call(this, other, op);
         };
     });
 }
@@ -1323,6 +1342,12 @@ Sk.abstr.buildNativeClass = function (typename, options) {
         }); 
     });
 
+
+    if (type_proto.hasOwnProperty("tp$iter")) {
+        type_proto[Symbol.iterator] = function () {
+            return this.tp$iter()[Symbol.iterator]();
+        };
+    }
     // str might not have been created yet
     if (Sk.builtin.str !== undefined && type_proto.hasOwnProperty("tp$doc") && !type_proto.hasOwnProperty("__doc__")) {
         const docstr = type_proto.tp$doc || null;
@@ -1381,16 +1406,27 @@ Sk.abstr.buildIteratorClass = function (typename, iterator) {
     iterator.slots.tp$getattr = iterator.slots.tp$getattr || Sk.generic.getAttr;
     let ret = Sk.abstr.buildNativeClass(typename, iterator);
     Sk.abstr.built$iterators.push(ret);
+
+    ret.prototype[Symbol.iterator] = function () {
+        return  {
+            next: () => {
+                const value = this.tp$iternext();
+                const done = value === undefined;
+                return {value, done};
+            }
+        };
+    };
     return ret;
 };
 
 Sk.abstr.built$iterators = [];
 
-Sk.abstr.setUpModuleMethods = function (module_name, module, method_defs) {
+Sk.abstr.setUpModuleMethods = function (module_name, mod, method_defs) {
     Object.entries(method_defs).forEach(([method_name, method_def]) => {
         method_def.$name = method_def.$name || method_name; // operator e.g. some methods share method_defs
-        module[method_name] = new Sk.builtin.sk_method(method_def, null, module_name);
+        mod[fixReserved(method_name)] = new Sk.builtin.sk_method(method_def, null, module_name);
     });
+    return mod;
 };
 
 /**

@@ -38,7 +38,9 @@ Sk.builtins = {
 
     "BaseException"      : Sk.builtin.BaseException, 
     "AttributeError"     : Sk.builtin.AttributeError,
+    "ArithmeticError"    : Sk.builtin.ArithmeticError,
     "ValueError"         : Sk.builtin.ValueError,
+    "GeneratorExit"      : Sk.builtin.GeneratorExit,
     "Exception"          : Sk.builtin.Exception,
     "ZeroDivisionError"  : Sk.builtin.ZeroDivisionError,
     "AssertionError"     : Sk.builtin.AssertionError,
@@ -54,6 +56,7 @@ Sk.builtins = {
     "NameError"          : Sk.builtin.NameError,
     "UnboundLocalError"  : Sk.builtin.UnboundLocalError,
     "IOError"            : Sk.builtin.IOError,
+    "OSError"            : Sk.builtin.OSError,
     "NotImplementedError": Sk.builtin.NotImplementedError,
     "SystemExit"         : Sk.builtin.SystemExit,
     "OverflowError"      : Sk.builtin.OverflowError,
@@ -104,7 +107,6 @@ Sk.builtins = {
     // "bytearray" : Sk.builtin.bytearray,
     // "callable"  : Sk.builtin.callable,
     // "delattr"   : Sk.builtin.delattr,
-    // "eval_$rw$" : Sk.builtin.eval_,
     "execfile"  : Sk.builtin.execfile,
     
     "help"      : Sk.builtin.help,
@@ -126,6 +128,16 @@ Sk.builtins = {
     "classmethod"  : Sk.builtin.classmethod,
     "staticmethod" : Sk.builtin.staticmethod,
 
+    // Version-specific builtins are preallocated as undefined rather than deleted
+    // in Sk.setupObjects so Sk.builtins retains V8 fast properties across Py2/Py3 switches.
+    "bytes"         : undefined,
+    "ascii"         : undefined,
+    "reduce"        : undefined,
+    "xrange"        : undefined,
+    "StandardError" : undefined,
+    "unicode"       : undefined,
+    "basestring"    : undefined,
+
     "Ellipsis": Sk.builtin.Ellipsis
 };
 
@@ -145,11 +157,11 @@ Sk.abstr.setUpModuleMethods("builtins", Sk.builtins, {
         $meth(name, globals, _locals, formlist, level) {
             if (!Sk.builtin.checkString(name)) {
                 throw new Sk.builtin.TypeError("__import__() argument 1 must be str, not " + name.tp$name);
-            } else if (name === Sk.builtin.str.$empty && level.v === 0) {
+            } else if (name.v === "" && level.v === 0) {
                 throw new Sk.builtin.ValueError("Empty module name");
             }
             // check globals - locals is just ignored __import__
-            globals = globLocToJs(globals, "globals") || {};
+            globals = copyNamespaceToJs(globals, "globals") || {};
             formlist = Sk.ffi.remapToJs(formlist);
             level = Sk.ffi.remapToJs(level);
 
@@ -249,16 +261,14 @@ Sk.abstr.setUpModuleMethods("builtins", Sk.builtins, {
         $doc: "Return the tuple (x//y, x%y).  Invariant: div*y + mod == x.",
     },
 
-    eval_$rw$: {
-        $name: "eval",
+    eval: {
         $meth: function (source, globals, locals) {
-            // check globals
-            const tmp_globals = globLocToJs(globals, "globals");
-            // check locals
-            const tmp_locals = globLocToJs(locals, "locals");
-            return Sk.misceval.chain(Sk.builtin.eval(source, tmp_globals, tmp_locals), (res) => {
-                reassignGlobLoc(globals, tmp_globals);
-                reassignGlobLoc(locals, tmp_locals);
+            // eval uses a temporary result property, so give it copies of the namespaces.
+            const jsGlobals = copyNamespaceToJs(globals, "globals");
+            const jsLocals = copyNamespaceToJs(locals, "locals");
+            return Sk.misceval.chain(Sk.builtin.eval(source, jsGlobals, jsLocals), (res) => {
+                writeBackNamespace(globals, jsGlobals);
+                writeBackNamespace(locals, jsLocals);
                 return res;
             });
         },
@@ -270,13 +280,29 @@ Sk.abstr.setUpModuleMethods("builtins", Sk.builtins, {
 
     exec: {
         $meth: function (source, globals, locals) {
-            // check globals
-            const tmp_globals = globLocToJs(globals, "globals");
-            // check locals
-            const tmp_locals = globLocToJs(locals, "locals");
-            return Sk.misceval.chain(Sk.builtin.exec(source, tmp_globals, tmp_locals), (new_locals) => {
-                reassignGlobLoc(globals, tmp_globals);
-                reassignGlobLoc(locals, tmp_locals);
+            const liveGlobals = getLiveNamespace(globals);
+            const liveLocals = getLiveNamespace(locals);
+            const jsGlobals = liveGlobals || copyNamespaceToJs(globals, "globals");
+            const jsLocals = liveLocals || copyNamespaceToJs(locals, "locals");
+            const execute = () => Sk.builtin.exec(source, jsGlobals, jsLocals);
+            let result;
+            if (liveGlobals !== undefined || liveLocals !== undefined) {
+                const previousGlobals = Sk.globals;
+                // Restore the caller's globals if execution in a live namespace raises.
+                result = Sk.misceval.tryCatch(execute, (error) => {
+                    Sk.globals = previousGlobals;
+                    throw error;
+                });
+            } else {
+                result = execute();
+            }
+            return Sk.misceval.chain(result, () => {
+                if (liveGlobals === undefined) {
+                    writeBackNamespace(globals, jsGlobals);
+                }
+                if (liveLocals === undefined) {
+                    writeBackNamespace(locals, jsLocals);
+                }
                 return Sk.builtin.none.none$;
             });
         },
@@ -512,33 +538,35 @@ Sk.abstr.setUpModuleMethods("builtins", Sk.builtins, {
     },
 });
 
-// function used for exec and eval
-function globLocToJs(glob_loc, name) {
-    let tmp = undefined;
-    if (glob_loc === undefined || Sk.builtin.checkNone(glob_loc)) {
-        glob_loc = undefined;
-    } else if (!(glob_loc instanceof Sk.builtin.dict)) {
-        throw new Sk.builtin.TypeError(name + " must be a dict or None, not " + Sk.abstr.typeName(glob_loc));
-    } else {
-        tmp = {};
-        // we only support dicts here since actually we need to convert this to a hashmap for skulpts version of
-        // compiled code. Any old mapping won't do, it must be iterable!
-        glob_loc.$items().forEach(([key, val]) => {
-            if (Sk.builtin.checkString(key)) {
-                tmp[key.$mangled] = val;
-            }
-        });
+function getLiveNamespace(dict) {
+    if (dict instanceof Sk.builtin.dict && dict.sk$toNamespace !== undefined) {
+        return dict.sk$toNamespace();
     }
-    return tmp;
 }
 
-function reassignGlobLoc(dict, obj) {
+function copyNamespaceToJs(dict, role) {
     if (dict === undefined || Sk.builtin.checkNone(dict)) {
         return;
     }
-    for (let key in obj) {
-        // this isn't technically correct - if they use delete in the exec this breaks
-        dict.mp$ass_subscript(new Sk.builtin.str(Sk.unfixReserved(key)), obj[key]);
+    if (!(dict instanceof Sk.builtin.dict)) {
+        throw new Sk.builtin.TypeError(role + " must be a dict or None, not " + Sk.abstr.typeName(dict));
+    }
+    const namespace = {};
+    for (const [key, value] of dict.$items()) {
+        if (Sk.builtin.checkString(key)) {
+            namespace[key.$mangled] = value;
+        }
+    }
+    return namespace;
+}
+
+function writeBackNamespace(dict, namespace) {
+    if (dict === undefined || Sk.builtin.checkNone(dict)) {
+        return;
+    }
+    // The temporary namespace contains assignments, but loses deletions.
+    for (const name in namespace) {
+        dict.mp$ass_subscript(new Sk.builtin.str(Sk.unfixReserved(name)), namespace[name]);
     }
 }
 
@@ -549,19 +577,19 @@ Sk.setupObjects = function (py3) {
         Sk.builtins["map"] = Sk.builtin.map_;
         Sk.builtins["zip"] = Sk.builtin.zip_;
         Sk.builtins["range"] = Sk.builtin.range_;
-        delete Sk.builtins["reduce"];
-        delete Sk.builtins["xrange"];
-        delete Sk.builtins["StandardError"];
-        delete Sk.builtins["unicode"];
-        delete Sk.builtins["basestring"];
-        delete Sk.builtins["long_$rw$"];
+        Sk.builtins["reduce"] = undefined;
+        Sk.builtins["xrange"] = undefined;
+        Sk.builtins["StandardError"] = undefined;
+        Sk.builtins["unicode"] = undefined;
+        Sk.builtins["basestring"] = undefined;
+        Sk.builtins["long_$rw$"] = undefined;
         Sk.builtin.int_.prototype.$r = function () {
             return new Sk.builtin.str(this.v.toString());
         };
         delete Sk.builtin.int_.prototype.tp$str;
         delete Sk.builtin.bool.prototype.tp$str;
-        delete Sk.builtins["raw_input"];
-        delete Sk.builtins["unichr"];
+        Sk.builtins["raw_input"] = undefined;
+        Sk.builtins["unichr"] = undefined;
         delete Sk.builtin.str.prototype.decode;
         Sk.builtins["bytes"] = Sk.builtin.bytes;
         Sk.builtins["ascii"] = new Sk.builtin.sk_method(
@@ -627,8 +655,8 @@ Sk.setupObjects = function (py3) {
         Sk.builtins["raw_input"] = new Sk.builtin.func(Sk.builtin.raw_input);
         Sk.builtins["unichr"] = new Sk.builtin.func(Sk.builtin.unichr);
         Sk.builtin.str.prototype.decode = Sk.builtin.str.$py2decode;
-        delete Sk.builtins["bytes"];
-        delete Sk.builtins["ascii"];
+        Sk.builtins["bytes"] = undefined;
+        Sk.builtins["ascii"] = undefined;
     }
 };
 

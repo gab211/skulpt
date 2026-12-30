@@ -514,6 +514,12 @@ class MathTests(unittest.TestCase):
         self.assertRaises(ValueError, math.factorial, math.pi)
 
 
+    def testFactorialNonIntegers(self):
+        # From CPython test_math; Skulpt still accepts integral floats separately.
+        from decimal import Decimal
+        self.assertRaises(TypeError, math.factorial, Decimal('5'))
+        self.assertRaises(TypeError, math.factorial, Decimal('5.2'))
+
     def testFloor(self):
         self.assertRaises(TypeError, math.floor)
         self.assertEqual(math.floor(-0.1), -1)
@@ -745,11 +751,11 @@ class MathTests(unittest.TestCase):
         )
 
         for value in test_values:
-            #with self.subTest(value=value):
-            s = math.isqrt(value)
-            self.assertIs(type(s), int)
-            self.assertLessEqual(s*s, value)
-            self.assertLess(value, (s+1)*(s+1))
+            with self.subTest(value=value):
+                s = math.isqrt(value)
+                self.assertIs(type(s), int)
+                self.assertLessEqual(s*s, value)
+                self.assertLess(value, (s+1)*(s+1))
 
         # Negative values
         with self.assertRaises(ValueError):
@@ -785,9 +791,9 @@ class MathTests(unittest.TestCase):
             100.0, -4.0,
         ]
         for value in bad_values:
-            #with self.subTest(value=value):
-            with self.assertRaises(TypeError):
-                math.isqrt(value)
+            with self.subTest(value=value):
+                with self.assertRaises(TypeError):
+                    math.isqrt(value)
 
     def testLdexp(self):
         self.assertRaises(TypeError, math.ldexp)
@@ -1269,7 +1275,7 @@ class MathTests(unittest.TestCase):
         # ]
 
         for case in testcases:
-            # with self.subTest(case=case):
+            with self.subTest(case=case):
                 x, y, expected = case.split()
                 x = float(x)
                 y = float(y)
@@ -1348,18 +1354,18 @@ class MathTests(unittest.TestCase):
             '3.7e-322 1e-322 -2.5e-323',
             '4.45e-322 1e-322 5e-323']
         for case in tiny_testcases:
-            # with self.subTest(case=case):
-            x, y, expected = case.split()
-            x = float(x)
-            y = float(y)
-            expected = float(expected)
-            neg_expected = -expected
-            # # validate_spec(x, y, expected)
-            actual = math.remainder(x, y)
-            neg_actual = math.remainder(-x,y)
+            with self.subTest(case=case):
+                x, y, expected = case.split()
+                x = float(x)
+                y = float(y)
+                expected = float(expected)
+                neg_expected = -expected
+                # # validate_spec(x, y, expected)
+                actual = math.remainder(x, y)
+                neg_actual = math.remainder(-x,y)
             
-            self.assertEqual(actual, expected)
-            self.assertEqual(neg_actual, neg_expected)
+                self.assertEqual(actual, expected)
+                self.assertEqual(neg_actual, neg_expected)
         # tiny = float('5e-324')  # min +ve subnormal
         # for n in range(-25, 25):
         #     if n == 0:
@@ -1998,6 +2004,32 @@ class IsCloseTests(unittest.TestCase):
         self.assertIn("ceil", repr(math.ceil))
         self.assertIn("isclose", repr(math.isclose))
         self.assertIn("fabs", repr(math.fabs))
+
+
+class TestSkulptRegressions(unittest.TestCase):
+    def test_fabs_uses_float_protocol(self):
+        from decimal import Decimal
+        from fractions import Fraction
+
+        class Floatable:
+            def __float__(self):
+                return -2.0
+
+        for value in (Decimal('-2'), Fraction(-2), Floatable()):
+            self.assertEqual(math.fabs(value), 2.0)
+
+    def test_remainder_returns_float_for_nan_conversions(self):
+        from decimal import Decimal
+
+        class FloatableNaN:
+            def __float__(self):
+                return NAN
+
+        for x, y in ((FloatableNaN(), 1), (1, FloatableNaN()),
+                     (Decimal('NaN'), 1), (1, Decimal('NaN'))):
+            result = math.remainder(x, y)
+            self.assertIsInstance(result, float)
+            self.assertTrue(math.isnan(result))
 
 
 if __name__ == '__main__':

@@ -72,6 +72,28 @@ class AttrTest(unittest.TestCase):
 
 class BuiltinTest(unittest.TestCase):
 
+    def test_vars_object(self):
+        # Object cases from CPython Lib/test/test_builtin.py::test_vars.
+        # The no-argument cases depend on locals(), which Skulpt does not implement.
+        self.assertEqual(set(vars(sys)), set(dir(sys)))
+
+        class CustomDict:
+            @property
+            def __dict__(self):
+                return {'a': 2}
+
+        self.assertRaises(TypeError, vars, 42, 42)
+        self.assertRaises(TypeError, vars, 42)
+        self.assertEqual(vars(CustomDict()), {'a': 2})
+
+    def test_skulpt_vars_mutates_live_attributes(self):
+        class Example:
+            pass
+
+        obj = Example()
+        vars(obj)['a'] = 42
+        self.assertEqual(obj.a, 42)
+
     def test_import(self):
         __import__('sys')
         __import__('time')
@@ -501,7 +523,7 @@ class BuiltinTest(unittest.TestCase):
     def test_format(self):
         # Test the basic machinery of the format() builtin.  Don't test
         #  the specifics of the various formatters
-        # self.assertEqual(format(3, ''), '3')
+        self.assertEqual(format(3, ''), '3')
 
         # Returns some classes to use for various tests.  There's
         #  an old-style version, and a new-style version
@@ -547,7 +569,7 @@ class BuiltinTest(unittest.TestCase):
         empty_format_spec(3.1415e-104)
         empty_format_spec(-3.1415e-104)
         empty_format_spec(object)
-        # empty_format_spec(None)
+        empty_format_spec(None)
 
         # TypeError because self.__format__ returns the wrong type
         class BadFormatResult:
@@ -721,6 +743,27 @@ class BuiltinTest(unittest.TestCase):
             flag2 = True
         self.assertTrue(flag2)
         self.assertFalse(hasattr(F,'a'))
+
+    def test_hash(self):
+        hash(None)
+        self.assertEqual(hash(1), hash(1))
+        self.assertEqual(hash(1), hash(1.0))
+        hash('spam')
+        self.assertEqual(hash('spam'), hash(b'spam'))
+        hash((0,1,2,3))
+        def f(): pass
+        hash(f)
+        self.assertRaises(TypeError, hash, [])
+        self.assertRaises(TypeError, hash, {})
+        # Bug 1536021: Allow hash to return long objects
+        class X:
+            def __hash__(self):
+                return 2**100
+        self.assertEqual(type(hash(X())), int)
+        class Z(int):
+            def __hash__(self):
+                return self
+        self.assertEqual(hash(Z(42)), hash(42))
 
     def test_hex(self):
         self.assertEqual(hex(16), '0x10')

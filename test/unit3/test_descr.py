@@ -478,8 +478,6 @@ class ClassPropertiesAndMethods(unittest.TestCase):
 
     def test_metaclass(self):
         # Testing metaclasses...
-        global A, B, C, D, E, M1, M2, T, autosuper, autoproperty, multimetaclass, _instance, AMeta, BMeta, C2 #1178
-        global ANotMeta, BNotMeta, func
         class C(metaclass=type):
             def __init__(self):
                 self.__state = 0
@@ -856,7 +854,6 @@ class ClassPropertiesAndMethods(unittest.TestCase):
 
     def test_multiple_inheritance(self):
         # Testing multiple inheritance...
-        global C_Multi #1178
         class C_Multi(object):
             def __init__(self):
                 self.__state = 0
@@ -1104,7 +1101,6 @@ order (MRO) for bases """
 
     def test_slots(self):
         # Testing __slots__...
-        global C, slots #1178
         class C0(object):
             __slots__ = []
         x = C0()
@@ -1307,7 +1303,6 @@ order (MRO) for bases """
 
     def test_slots_special(self):
         # Testing __dict__ and __weakref__ in __slots__...
-        global D, C, C2
         class D(object):
             __slots__ = ["__dict__"]
         a = D()
@@ -1465,7 +1460,6 @@ order (MRO) for bases """
         self.assertEqual(I(3)*I(2), 6)
 
         # Test comparison of classes with dynamic metaclasses
-        global dynamicmetaclass #1178
         class dynamicmetaclass(type):
             pass
         class someclass(metaclass=dynamicmetaclass):
@@ -1516,7 +1510,6 @@ order (MRO) for bases """
         else:
             self.fail("__slots__ = [1] should be illegal")
 
-        global M1, M2, A1, A2, B #1178
         class M1(type):
             pass
         class M2(type):
@@ -1550,7 +1543,9 @@ order (MRO) for bases """
         self.assertEqual(d.foo(1), (d, 1))
         self.assertEqual(D.foo(d, 1), (d, 1))
         # Test for a specific crash (SF bug 528132)
-        def f(cls, arg): return (cls, arg)
+        def f(cls, arg):
+            "f docstring"
+            return (cls, arg)
         ff = classmethod(f)
         self.assertEqual(ff.__get__(0, int)(42), (int, 42))
         self.assertEqual(ff.__get__(0)(42), (int, 42))
@@ -1576,10 +1571,14 @@ order (MRO) for bases """
             self.fail("classmethod shouldn't accept keyword args")
 
         cm = classmethod(f)
-        self.assertEqual(cm.__dict__, {})
+        cm_dict = {'__annotations__': {},
+                   '__doc__': "f docstring",
+                   '__module__': __name__,
+                   '__name__': 'f',
+                   '__qualname__': f.__qualname__}
         cm.x = 42
         self.assertEqual(cm.x, 42)
-        self.assertEqual(cm.__dict__, {"x" : 42})
+        self.assertEqual(cm.__dict__, {"x" : 42, **cm_dict})
         del cm.x
         self.assertNotHasAttr(cm, "x")
 
@@ -1659,10 +1658,10 @@ order (MRO) for bases """
         self.assertEqual(d.foo(1), (d, 1))
         self.assertEqual(D.foo(d, 1), (d, 1))
         sm = staticmethod(None)
-        self.assertEqual(sm.__dict__, {})
+        self.assertEqual(sm.__dict__, {'__doc__': None})
         sm.x = 42
         self.assertEqual(sm.x, 42)
-        self.assertEqual(sm.__dict__, {"x" : 42})
+        self.assertEqual(sm.__dict__, {"x" : 42, '__doc__': None})
         del sm.x
         self.assertNotHasAttr(sm, "x")
 
@@ -1706,11 +1705,10 @@ order (MRO) for bases """
         self.assertEqual(d.goo(1), (D, 1))
         self.assertEqual(d.foo(1), (d, 1))
         self.assertEqual(D.foo(d, 1), (d, 1))
-        # see skulpt issue 1178
-        # class E: # *not* subclassing from C
-        #     foo = C.foo
-        # self.assertEqual(E().foo.__func__, C.foo) # i.e., unbound
-        # self.assertTrue(repr(C.foo.__get__(C())).startswith("<bound method "))
+        class E: # *not* subclassing from C
+            foo = C.foo
+        self.assertEqual(E().foo.__func__, C.foo) # i.e., unbound
+        self.assertTrue(repr(C.foo.__get__(C())).startswith("<bound method "))
 
     def test_compattr(self):
         # Testing computed attributes...
@@ -1908,7 +1906,6 @@ order (MRO) for bases """
 
     def test_overloading(self):
         # Testing operator overloading...
-        global B, C
 
         class B(object):
             "Intermediate class because object doesn't have a __setattr__"
@@ -1958,7 +1955,6 @@ order (MRO) for bases """
 
     def test_methods(self):
         # Testing methods...
-        global C_methods, c1_methods #1178 moving this to global scope
         class C_methods(object):
             def __init__(self, x):
                 self.x = x
@@ -2064,15 +2060,10 @@ order (MRO) for bases """
             ("__round__", round, zero, set(), {}),
             ]
 
-        # Skulpt #1178 moved to global scope
-        global Checker, SpecialDescr, MyException, ErrDescr, X
-        global _self
         _self = self
         class Checker(object):
             def __init__(self, test, ok=set()):
                 self.test = test
-                global _ok
-                _ok = ok
             def __getattr__(self, attr, test=_self):
                 test.fail("__getattr__ called with {0}".format(attr))
             def __getattribute__(self, attr, test=_self):
@@ -2335,7 +2326,6 @@ order (MRO) for bases """
     #             p = property(_testcapi.test_with_docstring)
 
     def test_properties_plus(self):
-        global C, D, E, F
         class C(object):
             foo = property(doc="hello")
             @foo.getter
@@ -2493,10 +2483,8 @@ order (MRO) for bases """
         # del junk
 
         # Just make sure these don't blow up!
-        for arg in 2, 2, 2j, 2e0, [2], "2", (2,), {2:2}, type, self.test_dir:
+        for arg in 2, 2, 2j, 2e0, [2], "2", b"2", (2,), {2:2}, type, self.test_dir:
             dir(arg)
-        # for arg in 2, 2, 2j, 2e0, [2], "2", b"2", (2,), {2:2}, type, self.test_dir:
-        #     dir(arg)
 
         # Test dir on new-style classes.  Since these have object as a
         # base class, a lot more gets sucked in.
@@ -2553,38 +2541,35 @@ order (MRO) for bases """
         m2instance.b = 2
         m2instance.a = 1
         self.assertEqual(m2instance.__dict__, "Not a dict!")
-        try:
+        with self.assertRaises(TypeError):
             dir(m2instance)
-        except TypeError:
-            pass
 
         # Two essentially featureless objects, (Ellipsis just inherits stuff
         # from object.
-        # self.assertEqual(dir(object()), dir(Ellipsis))
+        self.assertEqual(dir(object()), dir(Ellipsis))
 
         # Nasty test case for proxied objects
-        # class Wrapper(object):
-        #     def __init__(self, obj):
-        #         self.__obj = obj
-        #     def __repr__(self):
-        #         return "Wrapper(%s)" % repr(self.__obj)
-        #     def __getitem__(self, key):
-        #         return Wrapper(self.__obj[key])
-        #     def __len__(self):
-        #         return len(self.__obj)
-        #     def __getattr__(self, name):
-        #         return Wrapper(getattr(self.__obj, name))
+        class Wrapper(object):
+            def __init__(self, obj):
+                self.__obj = obj
+            def __repr__(self):
+                return "Wrapper(%s)" % repr(self.__obj)
+            def __getitem__(self, key):
+                return Wrapper(self.__obj[key])
+            def __len__(self):
+                return len(self.__obj)
+            def __getattr__(self, name):
+                return Wrapper(getattr(self.__obj, name))
 
-        # class C(object):
-        #     def __getclass(self):
-        #         return Wrapper(type(self))
-        #     __class__ = property(__getclass)
+        class C(object):
+            def __getclass(self):
+                return Wrapper(type(self))
+            __class__ = property(__getclass)
 
-        # dir(C()) # This used to segfault
+        dir(C()) # This used to segfault
 
     def test_supers(self):
         # Testing super...
-        global A, B, C, D, E, F # 1178
 
         class A(object):
             def meth(self, a):
@@ -3248,8 +3233,6 @@ order (MRO) for bases """
     def test_doc_descriptor(self):
         # Testing __doc__ descriptor...
         # SF bug 542984
-        # Skulpt BUG #1178 move this to global scope
-        global DocDescr
         class DocDescr(object):
             def __get__(self, object, otype):
                 if object:
@@ -3363,7 +3346,6 @@ order (MRO) for bases """
 
     def test_set_dict(self):
         # Testing __dict__ assignment...
-        global Base, Meta1, Meta2, D, E, C, Module1, Module2, Exception1, Exception2 #1178
         class C(object): pass
         a = C()
         a.__dict__ = {'b': 1}
@@ -4630,8 +4612,6 @@ order (MRO) for bases """
     def test_set_and_no_get(self):
         # See
         # http://mail.python.org/pipermail/python-dev/2010-January/095637.html
-        global Descr, X, Meta, descr
-        #moved to global scope see skulpt #1178
         class Descr(object):
 
             def __init__(self, name):
@@ -4661,8 +4641,6 @@ order (MRO) for bases """
     def test_getattr_hooks(self):
         # issue 4230
 
-        # moved to global scope # skulpt #1178
-        global getattr_descr, GetattrDescriptor
         class GetattrDescriptor(object):
             counter = 0
             def __get__(self, obj, objtype=None):
@@ -4980,7 +4958,6 @@ class DictProxyTests(unittest.TestCase):
 
     def test_dict_type_with_metaclass(self):
         # Testing type of __dict__ when metaclass set...
-        global M
         class B(object):
             pass
         class M(type):

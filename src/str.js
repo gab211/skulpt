@@ -1,21 +1,32 @@
 var keyhash_regex = /^[0-9!#_]/;
-var interned = Object.create(null); // avoid name conflicts with Object.prototype
 
-function getInterned(x) {
-    return interned[x];
-}
+// These will be initialized after Sk.builtin.str is defined
+var EMPTY_STRING;
+var INTERNED_ASCII_CHARS = new Array(256);
+var STRING_LITERALS = new Map();
 
-function setInterned(x, pyStr) {
-    interned[x] = pyStr;
+function internString(str) {
+    const len = str.length;
+    if (len === 0) {
+        return EMPTY_STRING;
+    }
+    if (len !== 1) {
+        return;
+    }
+    const chrCode = str.charCodeAt(0);
+    if (chrCode < 256) {
+        return INTERNED_ASCII_CHARS[chrCode];
+    }
 }
 
 /**
  * @constructor
  * @param {*} x
+ * @param {boolean} forceIntern - used in constants.js
  * @extends Sk.builtin.object
  */
 Sk.builtin.str = Sk.abstr.buildNativeClass("str", {
-    constructor: function str(x) {
+    constructor: function str(x, stringLiteral) {
         // new Sk.builtin.str is an internal function called with a JS value x
         // occasionally called with a python object and returns tp$str() or $r();
         Sk.asserts.assert(this instanceof Sk.builtin.str, "bad call to str - use 'new'");
@@ -24,7 +35,7 @@ Sk.builtin.str = Sk.abstr.buildNativeClass("str", {
             ret = x;
         } else if (x === undefined) {
             ret = "";
-        } else if (x === null) { 
+        } else if (x === null) {
             ret = "None";
         } else if (x.tp$str !== undefined) {
             // then we're a python object - all objects inherit from object which has tp$str
@@ -35,18 +46,23 @@ Sk.builtin.str = Sk.abstr.buildNativeClass("str", {
             throw new Sk.builtin.TypeError("could not convert object of type '" + Sk.abstr.typeName(x) + "' to str");
         }
 
-        const interned = getInterned(ret);
-        // interning required for strings in py
+        let interned = internString(ret);
         if (interned !== undefined) {
             return interned;
-        } else {
-            setInterned(ret, this);
+        }
+        if (stringLiteral) {
+            interned = STRING_LITERALS.get(ret);
+            if (interned !== undefined) {
+                return interned;
+            }
+            STRING_LITERALS.set(ret, this);
         }
 
         this.$mangled = fixReserved(ret);
         // used by dict key hash function $savedKeyHash
         this.$savedKeyHash = ret.replace(keyhash_regex, "!$&");
         this.v = ret;
+        this.$hash = -1;
     },
     slots: /**@lends {Sk.builtin.str.prototype} */ {
         tp$getattr: Sk.generic.getAttr,
@@ -74,6 +90,28 @@ Sk.builtin.str = Sk.abstr.buildNativeClass("str", {
                 }
                 return Sk.builtin.bytes.$decode.call(x, encoding, errors);
             }
+        },
+        tp$hash() {
+            if (this.$hash !== -1) {
+                return this.$hash;
+            }
+            const v = this.v;
+            if (v.length === 0) {
+                return (this.$hash = 0);
+            }
+            let len = v.length;
+            let i = 0;
+            let x = 4111458305663910;
+            x ^= v.charCodeAt(i) << 7;
+            while (--len >= 0) {
+                x = (1000003 * x) ^ v.charCodeAt(++i);
+            }
+            x ^= v.length;
+            x ^= 1726017244426399;
+            if (x === -1) {
+                x = -2;
+            }
+            return (this.$hash = x);
         },
         $r() {
             // single is preferred
@@ -501,6 +539,34 @@ Sk.builtin.str = Sk.abstr.buildNativeClass("str", {
             $doc:
                 "Return a copy of the string with leading whitespace removed.\n\nIf chars is given and not None, remove characters in chars instead.",
         },
+        removeprefix: {
+            $meth: function removeprefix(prefix) {
+                prefix = this.get$tgt(prefix);
+                const s = this.v;
+                if (s.startsWith(prefix)) {
+                    return new Sk.builtin.str(s.slice(prefix.length));
+                }
+                return this;
+            },
+            $flags: { OneArg: true },
+            $textsig: "($self, prefix, /)",
+            $doc:
+                "Return a str with the given prefix string removed if present.\n\nIf the string starts with the prefix string, return string[len(prefix):].\nOtherwise, return a copy of the original string.",
+        },
+        removesuffix: {
+            $meth: function removesuffix(suffix) {
+                suffix = this.get$tgt(suffix);
+                const s = this.v;
+                if (s.endsWith(suffix)) {
+                    return new Sk.builtin.str(s.slice(0, s.length - suffix.length));
+                }
+                return this;
+            },
+            $flags: { OneArg: true },
+            $textsig: "($self, suffix, /)",
+            $doc:
+              "Return a str with the given suffix string removed if present.\n\nIf the string ends with the suffix string and that suffix is not empty,\nreturn string[:-len(suffix)]. Otherwise, return a copy of the original string.",
+        },
         rfind: {
             $meth(tgt, start, end) {
                 return new Sk.builtin.int_(this.find$right(tgt, start, end));
@@ -705,13 +771,15 @@ Sk.builtin.str = Sk.abstr.buildNativeClass("str", {
             $doc:
                 "Return True if the string is a whitespace string, False otherwise.\n\nA string is whitespace if all characters in the string are whitespace and there\nis at least one character in the string.",
         },
-        // isdecimal: {
-        //     $meth: methods.isdecimal,
-        //     $flags: { NoArgs: true },
-        //     $textsig: "($self, /)",
-        //     $doc:
-        //         "Return True if the string is a decimal string, False otherwise.\n\nA string is a decimal string if all characters in the string are decimal and\nthere is at least one character in the string.",
-        // },
+        isdecimal: {
+            $meth: function isdecimal() {
+                return new Sk.builtin.bool(Sk.unicode.isDecimal(this.v));
+            },
+            $flags: { NoArgs: true },
+            $textsig: "($self, /)",
+            $doc:
+                "Return True if the string is a decimal string, False otherwise.\n\nA string is a decimal string if all characters in the string are decimal digits\nand the string is not empty.",
+        },
         isdigit: {
             $meth: function isdigit() {
                 return new Sk.builtin.bool(/^\d+$/.test(this.v));
@@ -757,13 +825,15 @@ Sk.builtin.str = Sk.abstr.buildNativeClass("str", {
             $doc:
                 'Return True if the string is a valid Python identifier, False otherwise.\n\nUse keyword.iskeyword() to test for reserved identifiers such as "def" and\n"class".',
         },
-        // isprintable: {
-        //     $meth: methods.isprintable,
-        //     $flags: {},
-        //     $textsig: "($self, /)",
-        //     $doc:
-        //         "Return True if the string is printable, False otherwise.\n\nA string is printable if all of its characters are considered printable in\nrepr() or if it is empty.",
-        // },
+        isprintable: {
+            $meth: function isprintable() {
+                return new Sk.builtin.bool(Sk.unicode.isPrintable(this.v));
+            },
+            $flags: { NoArgs: true },
+            $textsig: "($self, /)",
+            $doc:
+                "Return True if the string is printable, False otherwise.\n\nA string is printable if all of its characters are considered printable in\nrepr() or if it is empty.",
+        },
         zfill: {
             $meth: function zfill(len) {
                 len = Sk.misceval.asIndexSized(len, Sk.builtin.OverflowError);
@@ -1055,7 +1125,6 @@ function strBytesRemainder(rhs) {
     var replFunc;
     var index;
     var regex;
-    var val;
     const strBytesConstructor = this.sk$builtinBase;
     // distinguish between bytes and str
 
@@ -1066,8 +1135,21 @@ function strBytesRemainder(rhs) {
     // do an re.sub with a function as replacement to make the subs.
 
     //           1 2222222222222222   33333333   444444444   5555555555555  66666  777777777777777777
-    regex = /%(\([a-zA-Z0-9]+\))?([#0 +\-]+)?(\*|[0-9]+)?(\.(\*|[0-9]+))?[hlL]?([diouxXeEfFgGcrsb%])/g;
+    regex = /%(\([^()]*\))?([#0 +\-]+)?(\*|[0-9]+)?(\.(\*|[0-9]*))?[hlL]?([diouxXeEfFgGcrsb%])/g;
     index = 0;
+    const nextArgument = function () {
+        if (rhs.constructor !== Sk.builtin.tuple || index >= rhs.v.length) {
+            throw new Sk.builtin.TypeError("not enough arguments for format string");
+        }
+        return rhs.v[index++];
+    };
+    const starArgument = function () {
+        const argument = nextArgument();
+        if (!Sk.builtin.checkInt(argument)) {
+            throw new Sk.builtin.TypeError("* wants int");
+        }
+        return Sk.misceval.asIndexSized(argument, Sk.builtin.OverflowError);
+    };
     replFunc = function (substring, mappingKey, conversionFlags, fieldWidth, precision, precbody, conversionType) {
         var result;
         var convName;
@@ -1083,14 +1165,8 @@ function strBytesRemainder(rhs) {
         var blankBeforePositive;
         var leftAdjust;
         var zeroPad;
-        var i;
-
         fieldWidth = Sk.builtin.asnum$(fieldWidth);
         precision = Sk.builtin.asnum$(precision);
-
-        if ((mappingKey === undefined || mappingKey === "") && conversionType != "%") {
-            i = index++;
-        } // ff passes '' not undef for some reason
 
         if (precision === "") {
             // ff passes '' here aswell causing problems with G,g, etc.
@@ -1118,8 +1194,18 @@ function strBytesRemainder(rhs) {
             alternateForm = conversionFlags.indexOf("#") !== -1;
         }
 
-        if (precision) {
-            precision = parseInt(precision.substr(1), 10);
+        if (fieldWidth === "*") {
+            fieldWidth = starArgument();
+            if (fieldWidth < 0) {
+                fieldWidth = -fieldWidth;
+                leftAdjust = true;
+                zeroPad = false;
+            }
+        }
+        if (precbody === "*") {
+            precision = Math.max(0, starArgument());
+        } else if (precision) {
+            precision = parseInt(precbody || "0", 10);
         }
 
         formatNumber = function (n, base) {
@@ -1202,10 +1288,6 @@ function strBytesRemainder(rhs) {
                     for (j = totLen; j < fieldWidth; ++j) {
                         r = r + " ";
                     }
-                    if (Sk.__future__.python3) {
-                        r += prefix;
-                        prefix = "";
-                    }
                 } else {
                     for (j = totLen; j < fieldWidth; ++j) {
                         prefix = " " + prefix;
@@ -1216,7 +1298,10 @@ function strBytesRemainder(rhs) {
         };
         //print("Rhs:",rhs, "ctor", rhs.constructor);
         if (rhs.constructor === Sk.builtin.tuple) {
-            value = rhs.v[i];
+            if (mappingKey) {
+                throw new Sk.builtin.TypeError("format requires a mapping");
+            }
+            value = conversionType === "%" ? undefined : nextArgument();
         } else if (rhs.mp$subscript !== undefined && mappingKey !== undefined) {
             mk = mappingKey.substring(1, mappingKey.length - 1);
             //print("mk",mk);
@@ -1228,7 +1313,7 @@ function strBytesRemainder(rhs) {
             throw new Sk.builtin.AttributeError(rhs.tp$name + " instance has no attribute 'mp$subscript'");
         }
         base = 10;
-        if (conversionType === "d" || conversionType === "i") {
+        if (conversionType === "d" || conversionType === "i" || conversionType === "u") {
             let tmpData = formatNumber(value, base);
             if (tmpData[1] === undefined) {
                 throw new Sk.builtin.TypeError("%" + conversionType + " format: a number is required, not " + Sk.abstr.typeName(value));
@@ -1264,8 +1349,11 @@ function strBytesRemainder(rhs) {
                 return "nan";
             }
             convName = ["toExponential", "toFixed", "toPrecision"]["efg".indexOf(conversionType.toLowerCase())];
+            if ((conversionType === "g" || conversionType === "G") && precision === 0) {
+                precision = 1;
+            }
             if (precision === undefined || precision === "") {
-                if (conversionType === "e" || conversionType === "E") {
+                if ("eEgG".indexOf(conversionType) !== -1) {
                     precision = 6;
                 } else if (conversionType === "f" || conversionType === "F") {
                     if (Sk.__future__.python3) {
@@ -1283,19 +1371,32 @@ function strBytesRemainder(rhs) {
                     result = "-" + result; // add sign for zero
                 }
             }
-            if (Sk.__future__.python3) {
-                if (result.length >= 7 && result.slice(0, 6) == "0.0000") {
-                    val = parseFloat(result);
-                    result = val.toExponential();
+            if ("gG".indexOf(conversionType) !== -1) {
+                // Python uses scientific notation below exponent -4, including
+                // negative values. JavaScript toPrecision switches below -6.
+                const rounded = parseFloat(result);
+                if (rounded !== 0 && Math.abs(rounded) < 0.0001) {
+                    result = rounded.toExponential(precision - 1);
                 }
-                if (result.charAt(result.length - 2) == "-") {
-                    result = result.slice(0, result.length - 1) + "0" + result.charAt(result.length - 1);
+                if (!alternateForm) {
+                    // General format drops fractional zeros; # retains them.
+                    result = result.replace(/(\.[0-9]*?)0+(?=e|$)/, "$1").replace(/\.(?=e|$)/, "");
                 }
             }
+            result = result.replace(/(e[+-])(\d)$/, "$10$2");
             if ("EFG".indexOf(conversionType) !== -1) {
                 result = result.toUpperCase();
             }
-            return handleWidth(["", result]);
+            let prefix = "";
+            if (result.charAt(0) === "-") {
+                prefix = "-";
+                result = result.slice(1);
+            } else if (precedeWithSign) {
+                prefix = "+";
+            } else if (blankBeforePositive) {
+                prefix = " ";
+            }
+            return handleWidth([prefix, result]);
         } else if (conversionType === "c") {
             if (typeof value === "number") {
                 return String.fromCharCode(value);
@@ -1311,21 +1412,18 @@ function strBytesRemainder(rhs) {
                 throw new Sk.builtin.TypeError("an integer is required");
             }
         } else if (conversionType === "r") {
-            r = Sk.builtin.repr(value);
-            if (precision) {
-                return r.v.substr(0, precision);
+            r = Sk.builtin.repr(value).v;
+            if (precision !== undefined) {
+                r = r.substr(0, precision);
             }
-            return r.v;
+            return handleWidth(["", r]);
         } else if (conversionType === "s" && strBytesConstructor === Sk.builtin.str) {
             r = new Sk.builtin.str(value);
             r = r.$jsstr();
-            if (precision) {
-                return r.substr(0, precision);
+            if (precision !== undefined) {
+                r = r.substr(0, precision);
             }
-            if (fieldWidth) {
-                r = handleWidth([" ", r]);
-            }
-            return r;
+            return handleWidth(["", r]);
         } else if (conversionType === "b" || conversionType === "s") {
             if (strBytesConstructor === Sk.builtin.str) {
                 throw new Sk.builtin.ValueError("unsupported format character 'b'");
@@ -1339,13 +1437,10 @@ function strBytesRemainder(rhs) {
                 // raises the appropriate error message if __bytes__ does not return bytes
             }
             r = value.$jsstr();
-            if (precision) {
-                return r.substr(0, precision);
+            if (precision !== undefined) {
+                r = r.substr(0, precision);
             }
-            if (fieldWidth) {
-                r = handleWidth([" ", r]);
-            }
-            return r;
+            return handleWidth(["", r]);
         } else if (conversionType === "%") {
             return "%";
         }
@@ -1492,3 +1587,9 @@ function fixReserved(name) {
 
 Sk.builtin.str.reservedWords_ = reservedWords_;
 Sk.builtin.str.$fixReserved = fixReserved;
+
+// Initialize string interning after Sk.builtin.str is defined
+EMPTY_STRING = new Sk.builtin.str("");
+for (let i = 0; i < 256; i++) {
+    INTERNED_ASCII_CHARS[i] = new Sk.builtin.str(String.fromCharCode(i));
+}

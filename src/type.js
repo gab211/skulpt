@@ -123,7 +123,6 @@ function tp$new(args, kwargs) {
     if (!Sk.builtin.checkString(name)) {
         throw new Sk.builtin.TypeError("type() argument 1 must be str, not " + Sk.abstr.typeName(name));
     }
-    const $name = name.$jsstr();
     // argument bases must be of type tuple
     if (bases.tp$name !== "tuple") {
         throw new Sk.builtin.TypeError("type() argument 2 must be tuple, not " + Sk.abstr.typeName(bases));
@@ -141,7 +140,7 @@ function tp$new(args, kwargs) {
         // use an array for slots - slots may be added at any index;
         this.$s = [];
     };
-    setUpKlass($name, klass, bases, this.constructor);
+    setUpKlass(name, klass, bases, this.constructor);
     const klassProto = klass.prototype;
 
     // set some defaults which can be overridden by the dict object
@@ -172,16 +171,16 @@ function tp$new(args, kwargs) {
             } else if (!slotName.$isIdentifier()) {
                 throw new Sk.builtin.TypeError("__slots__ must be identifiers");
             }
-            if (slotName === Sk.builtin.str.$dict) {
+            if (slotName.v === "__dict__") {
                 if (protoHasDict) {
                     throw new Sk.builtin.TypeError("__dict__ slot disallowed: we already got one");
                 }
                 wantDict = true;
             } else {
-                slotSet.add(Sk.mangleName(name, slotName));
+                slotSet.add(Sk.mangleName(name, slotName).v);
             }
         });
-        slotNames = [...slotSet].sort((a, b) => a.toString().localeCompare(b.toString()));
+        slotNames = [...slotSet].sort((a, b) => a.localeCompare(b));
         createSlots(slotNames, klass);
     }
     
@@ -201,7 +200,10 @@ function tp$new(args, kwargs) {
 
 
     dict.$items().forEach(([key, val]) => {
-        if (slotSet && slotSet.has(key)) {
+        if (!Sk.builtin.checkString(key) || key.v === "__classcell__") {
+            return;
+        }
+        if (slotSet && slotSet.has(key.v)) {
             throw new Sk.builtin.ValueError("'" + key.toString() + "' in __slots__ conflicts with class variable");
         }
         klassProto[key.$mangled] = val;
@@ -227,6 +229,15 @@ function tp$new(args, kwargs) {
     overrideImplied(proto, "__class_getitem__", "classmethod");
 
     klass.$allocateSlots();
+
+    const classcell = dict.quick$lookup(new Sk.builtin.str("__classcell__"));
+    if (classcell !== undefined) {
+        if (!(classcell instanceof Sk.builtin.cell)) {
+            throw new Sk.builtin.TypeError("__classcell__ must be a nonlocal cell, not " + Sk.abstr.typeName(classcell));
+        }
+        // Creation hooks can call methods that need their defining class.
+        classcell.$closure.__class__ = klass;
+    }
 
     set_names(klass);
     init_subclass(klass, kwargs);
@@ -389,15 +400,14 @@ function $isSubType(other) {
     return this === other || this.prototype instanceof other || (!this.prototype.sk$prototypical && this.prototype.tp$mro.includes(other));
 }
 
-function setUpKlass($name, klass, bases, meta) {
+function setUpKlass(pyName, klass, bases, meta) {
     // this function tries to match Cpython - the best base is not always bases[0]
     // we require a best bases for checks in __new__ as well as future support for slots
     const best_base = best_base_(bases);
     const klass_proto = klass.prototype;
 
-    Sk.abstr.setUpInheritance($name, klass, best_base, meta);
+    Sk.abstr.setUpInheritance(pyName.v, klass, best_base, meta);
 
-    const pyName = new Sk.builtin.str($name);
     Object.defineProperties(klass_proto, {
         sk$prototypical: { value: true, writable: true },
         tp$bases: { value: bases, writable: true },
@@ -463,7 +473,7 @@ function createSlots(slotNames, klass) {
 
     slotNames.forEach((slotName, i) => {
         i += nextSlotIdx;
-        const mangled = slotName.$mangled;
+        const mangled = Sk.builtin.str.$fixReserved(slotName);
         klassProto[mangled] = new Sk.builtin.getset_descriptor(klass, {
             $get() {
                 const ret = this.$s[i];
@@ -691,7 +701,7 @@ Sk.builtin.type.prototype.tp$getsets = {
         $get() {
             let name = this.prototype.ht$name;
             if (name !== undefined) {
-                return new Sk.builtin.str(name);
+                return name;
             }
             name = this.prototype.tp$name;
             if (name.includes(".")) {
@@ -754,35 +764,9 @@ Sk.builtin.type.prototype.tp$methods = /**@lends {Sk.builtin.type.prototype}*/ {
     },
     __dir__: {
         $meth: function __dir__() {
-            const seen = new Set();
-            const dir = [];
-            function push_or_continue(attr) {
-                if (attr in Sk.reservedWords_) {
-                    return;
-                }
-                attr = Sk.unfixReserved(attr);
-                if (attr.indexOf("$") !== -1) {
-                    return;
-                }
-                if (!seen.has(attr)) {
-                    seen.add(attr);
-                    dir.push(new Sk.builtin.str(attr));
-                }
-            }
-            if (this.prototype.sk$prototypical) {
-                for (let attr in this.prototype) {
-                    push_or_continue(attr);
-                }
-            } else {
-                const mro = this.prototype.tp$mro;
-                for (let i = 0; i < mro.length; i++) {
-                    const attrs = Object.getOwnPropertyNames(mro[i].prototype);
-                    for (let j = 0; j < attrs.length; j++) {
-                        push_or_continue(attrs[j]);
-                    }
-                }
-            }
-            return new Sk.builtin.list(dir);
+            const dict = new Sk.builtin.dict([]);
+            this.$mergeClassDict(dict);
+            return new Sk.builtin.list(dict.sk$asarray());
         },
         $flags: { NoArgs: true },
         $doc: "Specialized __dir__ implementation for types.",
@@ -796,6 +780,14 @@ Sk.builtin.type.tp$classmethods = {
         },
         $flags: { FastCall: true },
     },
+};
+
+Sk.builtin.type.prototype.tp$as_number = true;
+Sk.builtin.type.prototype.nb$or = function (other) {
+    return Sk.builtin.UnionType.$or.call(this, other);
+};
+Sk.builtin.type.prototype.nb$reflected_or = function (other) {
+    return Sk.builtin.UnionType.$or.call(other, this);
 };
 
 // similar to generic.getSetDict but have to check if there is a builtin __dict__ descriptor that we should use first!
@@ -854,14 +846,16 @@ function set_names(type) {
     Object.keys(proto).forEach((key) => {
         const set_func = Sk.abstr.lookupSpecial(proto[key], Sk.builtin.str.$setname);
         if (set_func !== undefined) {
+            const name = new Sk.builtin.str(Sk.unfixReserved(key));
             try {
-                Sk.misceval.callsimArray(set_func, [type, new Sk.builtin.str(key)]);
+                Sk.misceval.callsimArray(set_func, [type, name]);
             } catch (e) {
-                const runtime_err = new Sk.builtin.RuntimeError(
-                    "Error calling __set_name__ on '" + Sk.abstr.typeName(proto[key]) + "' instance '" + key + "' in '" + type.prototype.tp$name + "'"
-                );
-                runtime_err.$cause = e;
-                throw runtime_err;
+                // CPython's type_new_set_names preserves the error and adds context as a note.
+                e.$addNote(new Sk.builtin.str(
+                    "Error calling __set_name__ on '" + Sk.abstr.typeName(proto[key]) + "' instance " +
+                    Sk.misceval.objectRepr(name) + " in '" + type.prototype.tp$name + "'"
+                ));
+                throw e;
             }
         }
     });

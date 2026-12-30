@@ -23,8 +23,9 @@ const BaseException = Sk.abstr.buildNativeClass("BaseException", {
         // if we have tb args then it's an internal call indicating the pre instantiated traceback
         // we should probably change this at some point because this only happens with SyntaxErrors
         this.traceback = tb.length >= 2 ? [{ filename: tb[0] || "<unknown>", lineno: tb[1] }] : [];
-        this.cause = null;
-        this.context = null;
+        this.$cause = null;
+        this.$context = null;
+        this.$suppressContext = false;
         this.$d = new Sk.builtin.dict();
     },
     slots: /**@lends {BaseException}*/ {
@@ -49,24 +50,70 @@ const BaseException = Sk.abstr.buildNativeClass("BaseException", {
                 this.args = new Sk.builtin.tuple(v);
             },
         },
-        __cause__ : {
+        __cause__: {
             $get() {
                 return this.$cause || Sk.builtin.none.none$;
             },
             $set(v) {
+                checkDeleting(v, "__cause__");
                 if (!Sk.builtin.checkNone(v) && !(v instanceof Sk.builtin.BaseException)) {
-                    throw new TypeError("exception cause must be None or derive from BaseException");
+                    throw new Sk.builtin.TypeError("exception cause must be None or derive from BaseException");
                 }
                 this.$cause = v;
-            }
+                this.$suppressContext = true;
+            },
+        },
+        __context__: {
+            $get() {
+                return this.$context || Sk.builtin.none.none$;
+            },
+            $set(v) {
+                checkDeleting(v, "__context__");
+                if (!Sk.builtin.checkNone(v) && !(v instanceof Sk.builtin.BaseException)) {
+                    throw new Sk.builtin.TypeError("exception context must be None or derive from BaseException");
+                }
+                this.$context = v;
+            },
+        },
+        __suppress_context__: {
+            $get() {
+                return this.$suppressContext ? Sk.builtin.bool.true$ : Sk.builtin.bool.false$;
+            },
+            $set(v) {
+                checkDeleting(v, "__suppress_context__", "can't delete numeric/char attribute");
+                if (!(v instanceof Sk.builtin.bool)) {
+                    throw new Sk.builtin.TypeError("attribute value type must be bool");
+                }
+                this.$suppressContext = v === Sk.builtin.bool.true$;
+            },
         },
         __dict__: Sk.generic.getSetDict,
-        /**@todo */
-        // __traceback__: {},
-        // __context__: {},
-        // __cause__: {}
+        __traceback__: {
+            $get() {
+                return this.$traceback || Sk.builtin.none.none$;
+            },
+            $set: BaseExc_setTraceback,
+        },
+    },
+    methods: {
+        with_traceback: {
+            $meth(tb) {
+                BaseExc_setTraceback.call(this, tb);
+                return this;
+            },
+            $flags: { OneArg: true },
+            $textsig: "($self, tb, /)",
+        },
+        add_note: {
+            $meth: BaseExc_add_note,
+            $flags: { OneArg: true },
+            $textsig: "($self, note, /)",
+            $doc: "Add a note to the exception.",
+        },
     },
     proto: /**@lends {BaseException}*/ {
+        // Internal callers use the native implementation, as CPython does.
+        $addNote: BaseExc_add_note,
         toString() {
             let ret = this.tp$name;
             ret += ": " + this.tp$str().v;
@@ -80,10 +127,9 @@ const BaseException = Sk.abstr.buildNativeClass("BaseException", {
     },
 });
 
-// will be used when we implement other getsets
-function checkDeleting(v, name) {
+function checkDeleting(v, name, message) {
     if (v === undefined) {
-        throw new Sk.builtin.TypeError(`${name} may not be deleted`);
+        throw new Sk.builtin.TypeError(message === undefined ? `${name} may not be deleted` : message);
     }
 }
 
@@ -107,6 +153,30 @@ function BaseExc_str() {
         return new Sk.builtin.str(this.args.v[0]);
     }
     return this.args.$r();
+}
+
+function BaseExc_setTraceback(tb) {
+    checkDeleting(tb, "__traceback__");
+    if (!Sk.builtin.checkNone(tb) && !(tb instanceof Sk.builtin.traceback)) {
+        throw new Sk.builtin.TypeError("__traceback__ must be a traceback or None");
+    }
+    this.$traceback = tb;
+}
+
+function BaseExc_add_note(note) {
+    if (!Sk.builtin.checkString(note)) {
+        throw new Sk.builtin.TypeError("add_note() argument must be str, not " + Sk.abstr.typeName(note));
+    }
+    const name = new Sk.builtin.str("__notes__");
+    let notes = Sk.abstr.lookupAttr(this, name);
+    if (notes === undefined) {
+        notes = new Sk.builtin.list([]);
+        Sk.abstr.sattr(this, name, notes);
+    } else if (!(notes instanceof Sk.builtin.list)) {
+        throw new Sk.builtin.TypeError("Cannot add note: __notes__ is not a list");
+    }
+    notes.v.push(note);
+    return Sk.builtin.none.none$;
 }
 
 function complexExtends(base, name, doc, init, descriptors, str) {
@@ -314,75 +384,48 @@ const UnicodeEncodeError = simpleExtends(UnicodeError, "UnicodeEncodeError", "Un
 // const BytesWarning = simpleExtends(Warning, "BytesWarning", "Base class for warnings about bytes and buffer related problems, mostly\nrelated to conversion from str or comparing to str.");
 // const ResourceWarning = simpleExtends(Warning, "ResourceWarning", "Base class for warnings about resource usage.");
 
-const pyExc = {
-    BaseException,
-    SystemExit,
-    KeyboardInterrupt,
-    GeneratorExit,
-    Exception,
-    StopIteration,
-    StopAsyncIteration,
-    ArithmeticError,
-    FloatingPointError,
-    OverflowError,
-    ZeroDivisionError,
-    AssertionError,
-    AttributeError,
-    BufferError,
-    EOFError,
-    ImportError,
-    ModuleNotFoundError,
-    LookupError,
-    IndexError,
-    KeyError,
-    MemoryError,
-    NameError,
-    UnboundLocalError,
-    OSError,
-    IOError: OSError,
-    // BlockingIOError,
-    // ChildProcessError,
-    // ConnectionError,
-    // BrokenPipeError,
-    // ConnectionAbortedError,
-    // ConnectionRefusedError,
-    // ConnectionResetError,
-    // FileExistsError,
-    FileNotFoundError,
-    // InterruptedError,
-    // IsADirectoryError,
-    // NotADirectoryError,
-    // PermissionError,
-    // ProcessLookupError,
-    TimeoutError,
-    ReferenceError,
-    RuntimeError,
-    NotImplementedError,
-    RecursionError,
-    SyntaxError,
-    IndentationError,
-    TabError,
-    SystemError,
-    TypeError,
-    ValueError,
-    UnicodeError,
-    UnicodeDecodeError,
-    UnicodeEncodeError,
-    // UnicodeTranslateError,
-    // Warning,
-    // DeprecationWarning,
-    // PendingDeprecationWarning,
-    // RuntimeWarning,
-    // SyntaxWarning,
-    // UserWarning,
-    // FutureWarning,
-    // ImportWarning,
-    // UnicodeWarning,
-    // BytesWarning,
-    // ResourceWarning,
-};
-
-Object.assign(Sk.builtin, pyExc);
+// Assign exception classes directly so Sk.builtin retains V8 fast properties
+// (Object.assign adds enough dynamic properties to push Sk.builtin into dictionary mode).
+Sk.builtin.BaseException = BaseException;
+Sk.builtin.SystemExit = SystemExit;
+Sk.builtin.KeyboardInterrupt = KeyboardInterrupt;
+Sk.builtin.GeneratorExit = GeneratorExit;
+Sk.builtin.Exception = Exception;
+Sk.builtin.StopIteration = StopIteration;
+Sk.builtin.StopAsyncIteration = StopAsyncIteration;
+Sk.builtin.ArithmeticError = ArithmeticError;
+Sk.builtin.FloatingPointError = FloatingPointError;
+Sk.builtin.OverflowError = OverflowError;
+Sk.builtin.ZeroDivisionError = ZeroDivisionError;
+Sk.builtin.AssertionError = AssertionError;
+Sk.builtin.AttributeError = AttributeError;
+Sk.builtin.BufferError = BufferError;
+Sk.builtin.EOFError = EOFError;
+Sk.builtin.ImportError = ImportError;
+Sk.builtin.ModuleNotFoundError = ModuleNotFoundError;
+Sk.builtin.LookupError = LookupError;
+Sk.builtin.IndexError = IndexError;
+Sk.builtin.KeyError = KeyError;
+Sk.builtin.MemoryError = MemoryError;
+Sk.builtin.NameError = NameError;
+Sk.builtin.UnboundLocalError = UnboundLocalError;
+Sk.builtin.OSError = OSError;
+Sk.builtin.IOError = OSError;
+Sk.builtin.FileNotFoundError = FileNotFoundError;
+Sk.builtin.TimeoutError = TimeoutError;
+Sk.builtin.ReferenceError = ReferenceError;
+Sk.builtin.RuntimeError = RuntimeError;
+Sk.builtin.NotImplementedError = NotImplementedError;
+Sk.builtin.RecursionError = RecursionError;
+Sk.builtin.SyntaxError = SyntaxError;
+Sk.builtin.IndentationError = IndentationError;
+Sk.builtin.TabError = TabError;
+Sk.builtin.SystemError = SystemError;
+Sk.builtin.TypeError = TypeError;
+Sk.builtin.ValueError = ValueError;
+Sk.builtin.UnicodeError = UnicodeError;
+Sk.builtin.UnicodeDecodeError = UnicodeDecodeError;
+Sk.builtin.UnicodeEncodeError = UnicodeEncodeError;
 
 
 Sk.builtin.SuspensionError = simpleExtends(Exception, "SuspensionError", "Unsupported Suspension in code.");
@@ -405,8 +448,6 @@ Sk.builtin.ExternalError = Sk.abstr.buildNativeClass("ExternalError", {
 // TODO: Extract into sys.exc_info(). Work out how the heck
 // to find out what exceptions are being processed by parent stack frames...
 Sk.builtin.getExcInfo = function (e) {
-    const v = [e.ob$type || Sk.builtin.none.none$, e, Sk.builtin.none.none$];
-    // TODO create a Traceback object for the third tuple element
-
-    return new Sk.builtin.tuple(v);
+    const none = Sk.builtin.none.none$;
+    return new Sk.builtin.tuple([e.ob$type || none, e, e.$traceback || none]);
 };

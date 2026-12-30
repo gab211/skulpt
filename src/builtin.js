@@ -27,6 +27,13 @@ Sk.builtin.asnum$ = function (a) {
     if (a instanceof Sk.builtin.float_) {
         return a.v;
     }
+    // Try nb$float for other numeric types (Decimal, Fraction, etc.)
+    if (a.nb$float !== undefined) {
+        const f = a.nb$float();
+        if (f instanceof Sk.builtin.float_) {
+            return f.v;
+        }
+    }
     if (a === Sk.builtin.none.none$) {
         return null;
     }
@@ -511,18 +518,10 @@ Sk.builtin.unichr = function unichr(x) {
  * This is a helper function and we already know that x is an int or has an nb$index slot
  */
 Sk.builtin.int2str_ = function helper_(x, radix, prefix) {
-    let v = x.nb$index();
-    let isNegative = false;
-    if (typeof v === "number") {
-        isNegative = v < 0;
-        v = isNegative ? -v : v;
-    } else {
-        isNegative = JSBI.lessThan(v, JSBI.__ZERO);
-        v = isNegative ? JSBI.unaryMinus(v) : v;
-    }
+    let v = Sk.misceval.asIndexOrThrow(x);
     let str = v.toString(radix);
-    if (isNegative) {
-        str = "-" + prefix + str;
+    if (v < 0) {
+        str = "-" + prefix + str.slice(1);
     } else {
         str = prefix + str;
     }
@@ -636,15 +635,24 @@ Sk.builtin.open = function open (filename, mode, bufsize) {
 
 
 Sk.builtin.isinstance = function isinstance(obj, type) {
-    if (!Sk.builtin.checkClass(type) && !(type instanceof Sk.builtin.tuple)) {
-        throw new Sk.builtin.TypeError("isinstance() arg 2 must be a class, type, or tuple of classes and types");
-    }
-
-    // Fast path
     const act_type = obj.ob$type;
     if (act_type === type) {
         return Sk.builtin.bool.true$;
     }
+    if (type instanceof Sk.builtin.UnionType) {
+        type = type.$args;
+    }
+    if (!(type instanceof Sk.builtin.tuple) && type.ob$type !== Sk.builtin.type) {
+        const check = Sk.abstr.lookupSpecial(type, Sk.builtin.str.$instancecheck);
+        if (check !== undefined) {
+            const result = Sk.misceval.callsimArray(check, [obj]);
+            return Sk.misceval.isTrue(result) ? Sk.builtin.bool.true$ : Sk.builtin.bool.false$;
+        }
+    }
+    if (!Sk.builtin.checkClass(type) && !(type instanceof Sk.builtin.tuple)) {
+        throw new Sk.builtin.TypeError("isinstance() arg 2 must be a class, type, or tuple of classes and types");
+    }
+
     if (!(type instanceof Sk.builtin.tuple)) {
         // attempt 1
         if (act_type.$isSubType(type)) {
@@ -709,17 +717,15 @@ Sk.builtin.raw_input = function (prompt) {
     var lprompt = prompt ? prompt : "";
 
     return Sk.misceval.chain(Sk.importModule("sys", false, true), function (sys) {
-        if (Sk.inputfunTakesPrompt) {
+        const isTrueStdin = sys["$d"]["stdin"]["fileno"] === 0;
+        if (Sk.inputfunTakesPrompt && isTrueStdin) {
             return Sk.builtin.file.$readline(sys["$d"]["stdin"], null, lprompt);
         } else {
             return Sk.misceval.chain(
                 undefined,
-                function () {
-                    return Sk.misceval.callsimOrSuspendArray(sys["$d"]["stdout"]["write"], [sys["$d"]["stdout"], new Sk.builtin.str(lprompt)]);
-                },
-                function () {
-                    return Sk.misceval.callsimOrSuspendArray(sys["$d"]["stdin"]["readline"], [sys["$d"]["stdin"]]);
-                }
+                () => Sk.misceval.callsimOrSuspendArray(sys["$d"]["stdout"]["write"], [sys["$d"]["stdout"], new Sk.builtin.str(lprompt)]),
+                () => Sk.misceval.callsimOrSuspendArray(sys["$d"]["stdin"]["readline"], [sys["$d"]["stdin"]]),
+                (s) => new Sk.builtin.str(s.$jsstr().replace(/[\r\n]+$/, ""))
             );
         }
     });
@@ -741,8 +747,10 @@ Sk.builtin.jsmillis = function jsmillis() {
     return now.valueOf();
 };
 
-const pyCode = Sk.abstr.buildNativeClass("code", {
+const pyCode = Sk.builtin.code = Sk.abstr.buildNativeClass("code", {
     constructor: function code(filename, compiled) {
+        // compile() supplies executable source. A function supplies its JS body
+        // with metadata and can only be inspected through this object.
         this.compiled = compiled;
         this.code = compiled.code;
         this.filename = filename;
@@ -752,10 +760,41 @@ const pyCode = Sk.abstr.buildNativeClass("code", {
             throw new Sk.builtin.NotImplementedError("cannot construct a code object in skulpt");
         },
         $r() {
-            return new Sk.builtin.str("<code object <module>, file " + this.filename + ">");
+            const name = this.compiled.co_name;
+            return new Sk.builtin.str("<code object " + (name ? name.v : "<module>") + ", file " + this.filename + ">");
         },
     },
+    getsets: {
+        co_filename: { $get() { return new Sk.builtin.str(this.filename); } },
+        co_name: { $get() { return this.compiled.co_name || new Sk.builtin.str("<module>"); } },
+        co_firstlineno: { $get() { return new Sk.builtin.int_(this.compiled.$codeMetadata ? this.compiled.$codeMetadata.firstlineno : 1); } },
+        co_argcount: {
+            $get() {
+                const code = this.compiled;
+                const count = code.co_argcount === undefined ? (code.co_varnames || []).length : code.co_argcount;
+                return new Sk.builtin.int_(count);
+            },
+        },
+        // The existing parser has no positional-only parameter syntax.
+        co_posonlyargcount: { $get() { return new Sk.builtin.int_(0); } },
+        co_kwonlyargcount: { $get() { return new Sk.builtin.int_(this.compiled.co_kwonlyargcount || 0); } },
+        co_varnames: {
+            $get() {
+                const metadata = this.compiled.$codeMetadata;
+                return new Sk.builtin.tuple(metadata ? metadata.varnames.map((name) => new Sk.builtin.str(name)) : []);
+            },
+        },
+        co_flags: { $get() { return new Sk.builtin.int_(this.compiled.$codeMetadata ? this.compiled.$codeMetadata.flags : 0); } },
+    },
 });
+
+// A compiled body is shared by closures and by every invocation's frame.
+Sk.builtin.code.fromCompiled = function (compiled, filename) {
+    if (compiled.$pythonCode === undefined) {
+        compiled.$pythonCode = new pyCode(filename, compiled);
+    }
+    return compiled.$pythonCode;
+};
 
 Sk.builtin.compile = function (source, filename, mode, flags, dont_inherit, optimize) {
     Sk.builtin.pyCheckType("source", "str", Sk.builtin.checkString(source));
@@ -788,6 +827,8 @@ Sk.builtin.exec = function (code, globals, locals) {
         code = Sk.compile(code, filename, "exec", true);
     } else if (!(code instanceof pyCode)) {
         throw new Sk.builtin.TypeError("exec() arg 1 must be a string, bytes or code object");
+    } else if (code.code === undefined) {
+        throw new Sk.builtin.NotImplementedError("executing function code objects is not supported in skulpt");
     }
     Sk.asserts.assert(
         globals === undefined || globals.constructor === Object,
@@ -799,7 +840,7 @@ Sk.builtin.exec = function (code, globals, locals) {
     );
     /**@todo shouldn't have to do this - Sk.globals loses scope*/
     const tmp = Sk.globals;
-    /** 
+    /**
      * @todo this is not correct outside of __main__ i.e. exec doesn't work inside modules using the module scope
      * This is because globals don't work outside of __main__
     */
@@ -1033,16 +1074,15 @@ Sk.builtin.pow = function pow(v, w, z) {
     if (z === undefined || Sk.builtin.checkNone(z)) {
         return Sk.abstr.numberBinOp(v, w, "Pow");
     }
-    // only support a third argument if they're all the integers.
-    if (!(Sk.builtin.checkInt(v) && Sk.builtin.checkInt(w) && Sk.builtin.checkInt(z))) {
-        if (Sk.builtin.checkFloat(v) || Sk.builtin.checkComplex(v)) {
-            return v.nb$power(w, z); // these slots for float and complex throw the correct errors
+    if (v.nb$power !== undefined) {
+        const result = v.nb$power(w, z);
+        if (result !== Sk.builtin.NotImplemented.NotImplemented$) {
+            return result;
         }
-        throw new Sk.builtin.TypeError(
-            "unsupported operand type(s) for ** or pow(): '" + Sk.abstr.typeName(v) + "', '" + Sk.abstr.typeName(w) + "', '" + Sk.abstr.typeName(z) + "'"
-        );
     }
-    return v.nb$power(w, z);
+    throw new Sk.builtin.TypeError(
+        "unsupported operand type(s) for ** or pow(): '" + Sk.abstr.typeName(v) + "', '" + Sk.abstr.typeName(w) + "', '" + Sk.abstr.typeName(z) + "'"
+    );
 };
 
 Sk.builtin.quit = function quit(msg) {
@@ -1051,14 +1091,26 @@ Sk.builtin.quit = function quit(msg) {
 };
 
 Sk.builtin.issubclass = function issubclass(c1, c2) {
-    if (!Sk.builtin.checkClass(c1)) {
-        throw new Sk.builtin.TypeError("issubclass() arg 1 must be a class");
+    if (c2 instanceof Sk.builtin.UnionType) {
+        c2 = c2.$args;
+    }
+    // Consult member hooks before fallback validation, just as tuple recursion
+    // does. A matching earlier member must not inspect a later failing member.
+    if (!(c2 instanceof Sk.builtin.tuple) && c2.ob$type !== Sk.builtin.type) {
+        const check = Sk.abstr.lookupSpecial(c2, Sk.builtin.str.$subclasscheck);
+        if (check !== undefined) {
+            const result = Sk.misceval.callsimArray(check, [c1]);
+            return Sk.misceval.isTrue(result) ? Sk.builtin.bool.true$ : Sk.builtin.bool.false$;
+        }
     }
     let c2_isClass = Sk.builtin.checkClass(c2);
     if (!c2_isClass && !(c2 instanceof Sk.builtin.tuple)) {
         throw new Sk.builtin.TypeError("issubclass() arg 2 must be a class or tuple of classes");
     }
     if (c2_isClass) {
+        if (!Sk.builtin.checkClass(c1)) {
+            throw new Sk.builtin.TypeError("issubclass() arg 1 must be a class");
+        }
         return c1.$isSubType(c2) ? Sk.builtin.bool.true$ : Sk.builtin.bool.false$;
     }
     // Handle tuple type argument
@@ -1175,8 +1227,16 @@ Sk.builtin.next_ = function next_(iter, default_) {
 Sk.builtin.reload = function reload() {
     throw new Sk.builtin.NotImplementedError("reload is not yet implemented");
 };
-Sk.builtin.vars = function vars() {
-    throw new Sk.builtin.NotImplementedError("vars is not yet implemented");
+Sk.builtin.vars = function vars(obj) {
+    if (obj === undefined) {
+        return Sk.builtin.locals();
+    }
+    return Sk.misceval.chain(Sk.builtin.getattr(obj, new Sk.builtin.str("__dict__"), null), (dict) => {
+        if (dict === null) {
+            throw new Sk.builtin.TypeError("vars() argument must have __dict__ attribute");
+        }
+        return dict;
+    });
 };
 
 Sk.builtin.apply_ = function apply_() {

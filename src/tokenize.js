@@ -1,5 +1,3 @@
-import Unicode from "../support/polyfills/Unicode";
-
 var tokens = Sk.token.tokens;
 
 const TokenError = Sk.builtin.SyntaxError;
@@ -83,17 +81,6 @@ function rstrip (input, what) {
 
 
 
-const { Lu, Ll, Lt, Lm, Lo, Nl, Mn, Mc, Nd, Pc } = Unicode;
-const the_underscore = "_";
-const Other_ID_Start = "\\u1885-\\u1886\\u2118\\u212E\\u309B-\\u309C";
-const Other_ID_Continue = "\\u00B7\\u0387\\u1369-\\u1371\\u19DA";
-const id_start = Lu + Ll + Lt + Lm + Lo + Nl + the_underscore + Other_ID_Start;
-const id_continue = id_start + Mn + Mc + Nd + Pc + Other_ID_Continue;
-
-const IDENTIFIER = "[" + id_start + "]+[" + id_continue + "]*"
-const IS_IDENTIFIER_REGEX = new RegExp("^" + IDENTIFIER + "$");
-
-
 /**
  * test if string is an identifier
  *
@@ -101,8 +88,7 @@ const IS_IDENTIFIER_REGEX = new RegExp("^" + IDENTIFIER + "$");
  * @returns {boolean}
  */
 function isidentifier(str) {
-    var normalized = str.normalize('NFKC');
-    return IS_IDENTIFIER_REGEX.test(normalized);
+    return Sk.unicode.isIdentifier(str);
 }
 
 Sk.token.isIdentifier = isidentifier;
@@ -116,7 +102,7 @@ Sk.token.isIdentifier = isidentifier;
 var Whitespace = "[ \\f\\t]*";
 var Comment_ = "#[^\\r\\n]*";
 var Ignore = Whitespace + any("\\\\\\r?\\n" + Whitespace) + maybe(Comment_);
-var Name = IDENTIFIER; // this differs form tokenize.py (\w+) which isn't valid for python identifiers
+var Name = Sk.unicode.identifierPattern; // Python identifiers differ from regex \w.
 
 
 var Exponent = "[eE][-+]?[0-9](?:_?[0-9])*";
@@ -222,6 +208,44 @@ for (let t of prefixes) {
 var tabsize = 8
 
 /**
+ * @type {Map<boolean, RegExp>} maps python3 to the regex
+ */
+var PSEUDO_TOKENS = new Map();
+
+
+function getPseudoTokens() {
+    // we make these regexes here because they can
+    // be changed by the configuration.
+    // we cache them here to avoid recompiling them
+    // every time we tokenize
+    var py3 = Sk.__future__.python3;
+    if (PSEUDO_TOKENS.has(py3)) {
+        return PSEUDO_TOKENS.get(py3);
+    }
+
+    var LSuffix = !py3 ? "(?:L?)" : "";
+    var Hexnumber = "0[xX](?:_?[0-9a-fA-F])+" + LSuffix;
+    var Binnumber = "0[bB](?:_?[01])+" + LSuffix;
+    var Octnumber = "0([oO])(?:_?[0-7])+" + LSuffix;
+    var SilentOctnumber = "0([oO]?)(?:_?[0-7])+" + LSuffix;
+    var Decnumber = "(?:0(?:_?0)*|[1-9](?:_?[0-9])*)" + LSuffix;
+    var Intnumber = group(
+        Hexnumber,
+        Binnumber,
+        Sk.__future__.silent_octal_literal ? SilentOctnumber : Octnumber,
+        Decnumber
+    );
+    var Number_ = group(Imagnumber, Floatnumber, Intnumber);
+    var PseudoToken = Whitespace + group(PseudoExtras, Number_, Funny, ContStr, Name);
+
+    const PseudoTokenRegexp = Sk.unicode.tokenRegex(PseudoToken);
+    PSEUDO_TOKENS.set(py3, PseudoTokenRegexp);
+    return PseudoTokenRegexp;
+}
+
+
+
+/**
  * internal tokenize function
  *
  * @param {function(): string} readline
@@ -229,20 +253,9 @@ var tabsize = 8
  * @param {function(TokenInfo): void} yield_
  */
 function _tokenize(filename, readline, encoding, yield_) {
-    // we make these regexes here because they can
-    // be changed by the configuration.
-    var LSuffix = !Sk.__future__.python3 ? '(?:L?)' : '';
-    var Hexnumber = '0[xX](?:_?[0-9a-fA-F])+' + LSuffix;
-    var Binnumber = '0[bB](?:_?[01])+' + LSuffix;
-    var Octnumber = '0([oO])(?:_?[0-7])+' + LSuffix;
-    var SilentOctnumber = '0([oO]?)(?:_?[0-7])+' + LSuffix;
-    var Decnumber = '(?:0(?:_?0)*|[1-9](?:_?[0-9])*)' + LSuffix;
-    var Intnumber = group(Hexnumber, Binnumber,
-                          (Sk.__future__.silent_octal_literal ? SilentOctnumber : Octnumber), Decnumber);
-    var Number_ = group(Imagnumber, Floatnumber, Intnumber);
-    var PseudoToken = Whitespace + group(PseudoExtras, Number_, Funny, ContStr, Name);
 
-    const PseudoTokenRegexp = new RegExp(PseudoToken);
+    var PseudoTokenRegexp = getPseudoTokens();
+
 
     var lnum = 0,
         parenlev = 0,
@@ -391,7 +404,8 @@ function _tokenize(filename, readline, encoding, yield_) {
                 }
 
                 var token = line.substring(start, end);
-                var initial = line[start];
+                // Identifier starts can be astral, so inspect a complete code point.
+                var initial = String.fromCodePoint(line.codePointAt(start));
                 //console.log("token:",token, "initial:",initial, start, end);
                 if (contains(numchars, initial) ||                 // ordinary number
                     (initial == '.' && token != '.' && token != '...')) {

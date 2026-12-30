@@ -14,7 +14,7 @@
  * that ok?)
  * @param {Object=} closure dict of free variables
  * @param {Object=} closure2 another dict of free variables that will be
- * merged into 'closure'. there's 2 to simplify generated code (one is $free,
+ * used as the prototype of 'closure'. there's 2 to simplify generated code (one is $free,
  * the other is $cell)
  *
  * closure is the cell variables from the parent scope that we need to close
@@ -32,17 +32,17 @@ Sk.builtin.func = Sk.abstr.buildNativeClass("function", {
         this.func_code = code;
         this.func_globals = globals || null;
 
-        this.$name = (code.co_name && code.co_name.v) || code.name || "<native JS>";
+        // use python str to preserve identity from compilation
+        this.$name = code.co_name || new Sk.builtin.str(code.name || "<native JS>");
         this.$d = Sk.builtin.dict ? new Sk.builtin.dict() : undefined;
         this.$doc = code.co_docstring || Sk.builtin.none.none$;
         this.$module = (Sk.globals && Sk.globals["__name__"]) || Sk.builtin.none.none$;
-        this.$qualname = (code.co_qualname && code.co_qualname.v) || this.$name;
+        this.$qualname = code.co_qualname || this.$name;
 
-        if (closure2 !== undefined) {
-            // todo; confirm that modification here can't cause problems
-            for (let k in closure2) {
-                closure[k] = closure2[k];
-            }
+        // Preserve local cells and observe later assignments in enclosing scopes.
+        // Class bodies can pass the same dictionary for both closures.
+        if (closure2 !== undefined && closure2 !== closure) {
+            Object.setPrototypeOf(closure, closure2);
         }
         this.func_closure = closure;
         this.func_annotations = null;
@@ -51,7 +51,7 @@ Sk.builtin.func = Sk.abstr.buildNativeClass("function", {
         if (code.co_fastcall) {
             this.tp$call = code.bind(this);
         } else {
-            this.tp$call = Sk.builtin.func.prototype.tp$call.bind(this); // keep func the same shape
+            this.tp$call = Sk.builtin.func.prototype.$funcCall.bind(this); // keep func the same shape
         }
     },
     slots: {
@@ -65,48 +65,30 @@ Sk.builtin.func = Sk.abstr.buildNativeClass("function", {
         $r() {
             return new Sk.builtin.str("<function " + this.$qualname + ">");
         },
-        tp$call(posargs, kw) {
-            // Property reads from func_code are slooow, but
-            // the existing external API allows setup first, so as a
-            // hack we delay this initialisation.
-            // TODO change the external API to require all the co_vars
-            // to be supplied at construction time!
-            if (!this.memoised) {
-                this.$memoiseFlags();
-                this.memoised = true;
-            }
-            
-            // Fast path for JS-native functions (which should be implemented
-            // in a separate tp$call, really)
-            if (this.co_argcount === undefined && this.co_varnames === undefined  && !this.co_kwargs && !this.func_closure) {
-                // It's a JS function with no type info, don't hang around
-                // resolving anything.
-                if (kw && kw.length !== 0) {
-                    throw new Sk.builtin.TypeError(this.$name + "() takes no keyword arguments");
-                }
-                return this.func_code.apply(this.func_globals, posargs);
-            }
-            // end js fast path
-        
-            let args = this.$resolveArgs(posargs, kw);
-            if (this.func_closure) {
-                args.push(this.func_closure);
-            }
-            // note: functions expect 'this' to be globals to avoid having to
-            // slice/unshift onto the main args
-            return this.func_code.apply(this.func_globals, args);
+        tp$call(args, kws) {
+            // we'll only be here from calling __call__ since we assigned tp$call in the constructor
+            return this.tp$call(args, kws);
         },
     },
     getsets: {
+        __code__: {
+            $get() {
+                const code = this.func_code;
+                if (code.$codeMetadata === undefined) {
+                    throw new Sk.builtin.AttributeError("native function has no __code__");
+                }
+                return Sk.builtin.code.fromCompiled(code, code.$codeMetadata.filename);
+            },
+        },
         __name__: {
             $get() {
-                return new Sk.builtin.str(this.$name);
+                return this.$name;
             },
             $set(value) {
                 if (!Sk.builtin.checkString(value)) {
                     throw new Sk.builtin.TypeError("__name__ must be set to a string object");
                 }
-                this.$name = value.$jsstr();
+                this.$name = value;
             },
         },
         __qualname__: {
@@ -117,7 +99,7 @@ Sk.builtin.func = Sk.abstr.buildNativeClass("function", {
                 if (!Sk.builtin.checkString(value)) {
                     throw new Sk.builtin.TypeError("__qualname__ must be set to a string object");
                 }
-                this.$qualname = value.$jsstr();
+                this.$qualname = value;
             },
         },
         __dict__: Sk.generic.getSetDict,
@@ -142,8 +124,17 @@ Sk.builtin.func = Sk.abstr.buildNativeClass("function", {
         },
         __defaults__: {
             $get() {
-                return new Sk.builtin.tuple(this.$defaults);
-            }, // technically this is a writable property but we'll leave it as read-only for now
+                return this.$defaults == null ? Sk.builtin.none.none$ : new Sk.builtin.tuple(this.$defaults);
+            },
+            $set(v) {
+                if (v === undefined || Sk.builtin.checkNone(v)) {
+                    this.$defaults = null;
+                } else if (!(v instanceof Sk.builtin.tuple)) {
+                    throw new Sk.builtin.TypeError("__defaults__ must be set to a tuple object");
+                } else {
+                    this.$defaults = v.valueOf();
+                }
+            }
         },
         __doc__: {
             $get() {
@@ -175,14 +166,70 @@ Sk.builtin.func = Sk.abstr.buildNativeClass("function", {
             this.co_kwonlyargcount = this.func_code.co_kwonlyargcount || 0;
             this.co_varargs = this.func_code.co_varargs;
             this.co_kwargs = this.func_code.co_kwargs;
-            this.$defaults = this.func_code.$defaults || [];
+            this.$defaults = this.func_code.$defaults;
             this.$kwdefs = this.func_code.$kwdefs || [];
         },
         $resolveArgs,
+        $funcCall(posargs, kw) {
+            // Property reads from func_code are slooow, but
+            // the existing external API allows setup first, so as a
+            // hack we delay this initialisation.
+            // TODO change the external API to require all the co_vars
+            // to be supplied at construction time!
+            if (!this.memoised) {
+                this.$memoiseFlags();
+                this.memoised = true;
+            }
 
-    }
+            // Fast path for JS-native functions (which should be implemented
+            // in a separate tp$call, really)
+            if (
+                this.co_argcount === undefined &&
+                this.co_varnames === undefined &&
+                !this.co_kwargs &&
+                !this.func_closure
+            ) {
+                // It's a JS function with no type info, don't hang around
+                // resolving anything.
+                if (kw && kw.length !== 0) {
+                    throw new Sk.builtin.TypeError(this.$name + "() takes no keyword arguments");
+                }
+                return this.func_code.apply(this.func_globals, posargs);
+            }
+            // end js fast path
+
+            let args = this.$resolveArgs(posargs, kw);
+            if (this.func_closure) {
+                args.push(this.func_closure);
+            }
+            // note: functions expect 'this' to be globals to avoid having to
+            // slice/unshift onto the main args
+            return this.func_code.apply(this.func_globals, args);
+        },
+    },
 });
 
+// Expose the class closure cell to Python metaclasses through __classcell__.
+Sk.builtin.cell = Sk.abstr.buildNativeClass("cell", {
+    constructor: function cell(closure) {
+        this.$closure = closure;
+    },
+    getsets: {
+        cell_contents: {
+            $get() {
+                const value = this.$closure.__class__;
+                if (value === undefined) {
+                    throw new Sk.builtin.ValueError("Cell is empty");
+                }
+                return value;
+            },
+            $set(value) {
+                this.$closure.__class__ = value;
+            },
+        },
+    },
+});
+Sk.exportSymbol("Sk.builtin.cell", Sk.builtin.cell);
 
 function $resolveArgs(posargs, kw) {
     // The rest of this function is a logical Javascript port of
@@ -202,9 +249,8 @@ function $resolveArgs(posargs, kw) {
     if (co_kwonlyargcount === 0 && !this.co_kwargs && (!kw || kw.length === 0) && !this.co_varargs) {
         if (posargs.length == co_argcount) {
             return posargs;
-        } else if(posargs.length === 0 && this.$defaults &&
-                    this.$defaults.length === co_argcount) {
-            for (let i=0; i!=this.$defaults.length; i++) {
+        } else if (posargs.length === 0 && this.$defaults && this.$defaults.length === co_argcount) {
+            for (let i = 0; i != this.$defaults.length; i++) {
                 posargs[i] = this.$defaults[i];
             }
             return posargs;
@@ -233,7 +279,7 @@ function $resolveArgs(posargs, kw) {
     } else if (nposargs > co_argcount) {
         const plural_expected = co_argcount == 1 ? "argument" : "arguments";
         const plural_given = nposargs == 1 ? "was" : "were";
-        throw new Sk.builtin.TypeError(`${this.$name}"() takes ${co_argcount} positional ${plural_expected} but ${nposargs} ${plural_given} given`);
+        throw new Sk.builtin.TypeError(`${this.$name}() takes ${co_argcount} positional ${plural_expected} but ${nposargs} ${plural_given} given`);
     }
 
     /* Handle keyword arguments */
@@ -331,4 +377,3 @@ function $resolveArgs(posargs, kw) {
 
     return args;
 };
-

@@ -8,6 +8,7 @@ __author__ = "gerbal"
 # These tests are a modification of the cPython buffer tests
 
 
+import sys
 import unittest
 
 class string_functions(unittest.TestCase):
@@ -711,6 +712,127 @@ class string_functions(unittest.TestCase):
         self.assertEqual(µ, 1)
         self.assertEqual(µ1, 1)
         self.assertEqual(রংর, 2)
+
+    def test_isprintable(self):
+        # CPython Tests
+        self.assertTrue("hello world".isprintable())
+        self.assertTrue("123!@#".isprintable())
+
+        self.assertFalse("line\nbreak".isprintable())
+        self.assertFalse("\t".isprintable())
+
+        self.assertTrue("".isprintable())
+        self.assertTrue(" ".isprintable())
+        self.assertTrue("abcdefg".isprintable())
+        self.assertFalse("abcdefg\n".isprintable())
+        # some defined Unicode character
+        self.assertTrue("\u0374".isprintable())
+        # undefined character
+        self.assertFalse("\u0378".isprintable())
+        # single surrogate character
+        self.assertFalse("\ud800".isprintable())
+
+        self.assertTrue('\U0001F46F'.isprintable())
+
+    def test_isdecimal(self):
+        self.assertTrue("1234567890".isdecimal())
+        self.assertFalse("12.3".isdecimal())
+        self.assertFalse("abc123".isdecimal())
+        self.assertFalse("Ⅷ".isdecimal()) # Roman numeral 8 (U+2167)
+        self.assertFalse("²".isdecimal()) # Superscript 2 (U+00B2)
+
+        # CPython
+        self.assertFalse(''.isdecimal())
+        self.assertFalse('a'.isdecimal())
+        self.assertTrue('0'.isdecimal())
+        self.assertFalse('\u2460'.isdecimal()) # CIRCLED DIGIT ONE
+        self.assertFalse('\xbc'.isdecimal()) # VULGAR FRACTION ONE QUARTER
+        self.assertTrue('\u0660'.isdecimal()) # ARABIC-INDIC DIGIT ZERO
+        self.assertTrue('0123456789'.isdecimal())
+        self.assertFalse('0123456789a'.isdecimal())
+
+        with self.assertRaises(TypeError):
+            "abc".isdecimal(42)
+
+        for ch in ['\U00010401', '\U00010427', '\U00010429', '\U0001044E',
+                   '\U0001F40D', '\U0001F46F', '\U00011065', '\U0001F107']:
+            self.assertFalse(ch.isdecimal(), '{!a} is not decimal.'.format(ch))
+
+    def test_removeprefix(self):
+        self.assertEqual('spam'.removeprefix('sp'), 'am')
+        self.assertEqual('spamspamspam'.removeprefix('spam'), 'spamspam')
+        self.assertEqual('spam'.removeprefix('python'), 'spam')
+        self.assertEqual('spam'.removeprefix('spider'), 'spam')
+        self.assertEqual('spam'.removeprefix('spam and eggs'), 'spam')
+
+        self.assertEqual(''.removeprefix(''), '')
+        self.assertEqual(''.removeprefix('abcde'), '')
+        self.assertEqual('abcde'.removeprefix(''), 'abcde')
+        self.assertEqual('abcde'.removeprefix('abcde'), '')
+
+        with self.assertRaises(TypeError):
+            'hello'.removeprefix()
+        with self.assertRaises(TypeError):
+            'hello'.removeprefix(42)
+        with self.assertRaises(TypeError):
+            'hello'.removeprefix(42, 'h')
+        with self.assertRaises(TypeError):
+            'hello'.removeprefix('h', 42)
+        with self.assertRaises(TypeError):
+            'hello'.removeprefix(("he", "l"))  # tuple not allowed
+
+    def test_removesuffix(self):
+        self.assertEqual('spam'.removesuffix('am'), 'sp')
+        self.assertEqual('spamspamspam'.removesuffix('spam'), 'spamspam')
+        self.assertEqual('spam'.removesuffix('python'), 'spam')
+        self.assertEqual('spam'.removesuffix('blam'), 'spam')
+        self.assertEqual('spam'.removesuffix('eggs and spam'), 'spam')
+
+        self.assertEqual(''.removesuffix(''), '')
+        self.assertEqual(''.removesuffix('abcde'), '')
+        self.assertEqual('abcde'.removesuffix(''), 'abcde')
+        self.assertEqual('abcde'.removesuffix('abcde'), '')
+
+        with self.assertRaises(TypeError):
+            'hello'.removesuffix()
+        with self.assertRaises(TypeError):
+            'hello'.removesuffix(42)
+        with self.assertRaises(TypeError):
+            'hello'.removesuffix(42, 'h')
+        with self.assertRaises(TypeError):
+            'hello'.removesuffix('h', 42)
+        with self.assertRaises(TypeError):
+            'hello'.removesuffix(("lo", "l"))  # tuple not allowed
+
+
+native_unicode = "Skulpt" not in sys.version or jseval(r"""
+    (() => {
+        try { new RegExp("\\p{XID_Start}", "u"); return true; }
+        catch { return false; }
+    })()
+""")
+
+
+@unittest.skipUnless(native_unicode, "Requires native Unicode properties in Skulpt")
+class NativeUnicodeTests(unittest.TestCase):
+    def test_skulpt_identifier_xid(self):
+        # Check XID properties before NFKC normalisation.
+        self.assertTrue("\U00010400".isidentifier())
+        self.assertTrue("x\U000E0100".isidentifier())
+        self.assertFalse("\u2f00".isidentifier())
+        self.assertFalse("a\n".isidentifier())
+
+    def test_skulpt_astral_identifiers_compile(self):
+        # Keep astral identifiers inside a string so the fallback can load the suite.
+        names = {}
+        exec("\U00010400 = 5\nx\U000E0100 = 6\nresult = \U00010400 + x\U000E0100", names)
+        self.assertEqual(names["result"], 11)
+
+    def test_astral_classification(self):
+        # From CPython's string tests.
+        self.assertFalse('\U000E0020'.isprintable())
+        for char in ['\U0001D7F6', '\U00011066', '\U000104A0']:
+            self.assertTrue(char.isdecimal(), '{!a} is decimal.'.format(char))
 
 
 if __name__ == "__main__":
