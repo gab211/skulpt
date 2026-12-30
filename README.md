@@ -1,91 +1,212 @@
-# Welcome to Skulpt
+# CodeRoom Python 3 CE
 
-This is the CodeRoom fork of Skulpt. See the [CodeRoom changelog](CODEROOM_CHANGELOG.md) for the December 2026 Python 3 update and its limitations.
+### An extended Skulpt distribution for modern Python education
 
-[![Join the chat at https://gitter.im/skulpt/skulpt](https://badges.gitter.im/Join%20Chat.svg)](https://gitter.im/skulpt/skulpt?utm_source=badge&utm_medium=badge&utm_campaign=pr-badge&utm_content=badge)
+CodeRoom Python 3 CE (Client Execution) is an independently maintained, education-oriented distribution of [Skulpt](https://github.com/skulpt/skulpt), the JavaScript implementation of Python. It builds on the substantial work of the Skulpt authors and contributors to bring selected Python 3 features to browser-based learning.
 
-Skulpt is a Javascript implementation of Python 2.x. Python that runs in your browser! Python that runs on your iPad! Its being used several projects including, [Interactive Python Textbooks](http://interactivepython.org) -- You can see skulpt in action there.  Try out [some turtle graphics examples](http://interactivepython.org/runestone/static/thinkcspy/PythonTurtle/InstancesAHerdofTurtles.html) to see Skulpt in action.
+It adds educational NumPy and random-number functionality, spreadsheet integration, and compact `abc`, `enum`, and `statistics` implementations, alongside compiler and networking fixes. Compatibility is selective, not equivalent to CPython.
 
-![Build Status](https://github.com/skulpt/skulpt/actions/workflows/test.yml/badge.svg)
+## Try it online
+
+[![Open CodeRoom Studio](https://img.shields.io/badge/CodeRoom%20Studio-Open%20demo-blue)](https://coderoom.studio)
+
+[Open CodeRoom Studio](https://coderoom.studio)
+
+This distribution is already available in CodeRoom Studio as "Python - Browser". Write and execute Python directly in your browser without installing a local Python environment.
+
+CodeRoom Studio extends the runtime with an integrated development and learning environment for programming, interactive simulations, data analysis, AI-assisted software development and experimental AI research.
+
+### Explore the CodeRoom Studio ecosystem
+
+- **Integrated Development Environment** – Code editing, debugging and multi-file Python projects directly in the browser.
+- **pygame** – Interactive graphics, animations and game development.
+- **frameCraft** – A framework for games, interactive simulations and agent-based experiments.
+- **DataLabs** – Interactive experiments, parameter exploration, data visualization and statistical analysis.
+- **WebMCP** – Integration with AI agents for AI-assisted programming, project creation, modification and experimentation.
+- **AI Simulations** – Reproducible simulation environments for exploring autonomous agents, decision-making strategies and intelligent systems.
+- **AI Labs** *(in development)* – Interactive learning and experimentation environments for artificial intelligence, agent behavior and comparative model testing.
+- **Quantitative AI Evaluation** *(in development)* – Systematic measurement and comparison of AI model performance using reproducible tasks, controlled experimental conditions, measurable objectives and statistical analysis.
+
+These capabilities are designed to support computer science education, university teaching and experimental research, enabling learners and researchers to develop, observe, measure and compare AI-driven solutions within a common browser-based environment.
+
+This repository provides the underlying Python runtime. The additional tools, frameworks and experimental environments are part of the [CodeRoom Studio](https://coderoom.studio) ecosystem.
 
 
-## Origins
+## Contents
 
-Skulpt is the brainchild of Scott Graham. See [Skulpt.org](http://skulpt.org) for some early demos of skulpt in action.
+- [Why CodeRoom Python 3 CE?](#why-coderoom-python-3-ce)
+- [Modern Python features](#modern-python-features)
+- [Extended standard library](#extended-standard-library)
+- [Comparison with official Skulpt](#comparison-with-official-skulpt)
+- [Python examples](#python-examples)
+- [Compatibility and limitations](#compatibility-and-limitations)
+- [Building and embedding](#building-and-embedding)
+- [Release history](#release-history)
+- [Credits and license](#credits-and-license)
 
-Brad Miller has been project maintainer since sometime in 2010/2011 along with core contributors Albert-Jan Nijburg, Scott Rixner,  Meredydd Luff and others.
+## Why CodeRoom Python 3 CE?
 
-## Current Priorities
+The distribution supports schools, computer science education, universities and introductory programming courses. It provides a browser-oriented environment for object-oriented programming, mathematics and statistics, scientific and numerical experiments, interactive simulations, educational game development and AI-assisted programming education. Some activities require a host platform such as CodeRoom Studio.
 
-* We have updated our development toolchain to include nodejs and webpack.  If you have been a developer in the past make sure you check out the documentation for the current procedures on building skulpt.
-* Work on Python3 - With python 2 coming to the end of its life at the end of this year, being more and more Python3 compliant is a high priority.  Of course how Python3 you need to be depends on the situation.  For many uses, Skulpt is already there.  But for more advanced work we are not. You can keep up with this work by configuring skulpt to run in Python3 mode.
+## Modern Python features
 
+The runtime supports selected features, subject to the compatibility limitations below. Individual edge cases can differ from CPython.
+
+| Area | Selected features |
+| --- | --- |
+| Objects | Classes and constructors; single and multiple inheritance; polymorphism; `super()` |
+| Class design | Static methods, class methods, properties with getters and setters, operator overloading |
+| Structured models | Abstract base classes, enumerations, dataclasses, type annotations |
+| Expressions | f-strings and formatting, comprehensions, extended unpacking and dictionary merging with `**` |
+| Functions | Generators and `yield from`, closures and `nonlocal` |
+| Errors | Custom exceptions |
+
+## Extended standard library
+
+The table describes selected functionality, not complete CPython or NumPy APIs. NumPy is a third-party library, not part of Python's standard library.
+
+| Module | Selected functionality | Origin and scope |
+| --- | --- | --- |
+| `abc` | `ABC`, `ABCMeta`, `abstractmethod`; abstract-method instantiation checks | CodeRoom; partial |
+| `enum` | `Enum`, `IntEnum`, `auto`, `unique`, member lookup and iteration | CodeRoom; partial |
+| `statistics` | Mean, medians, mode, multimode, sample and population variance and standard deviation | CodeRoom; partial; intended for `int` and `float`, not `Decimal` or `Fraction` |
+| `dataclasses` | Dataclass decorator and selected field functionality | Integrated upstream; partial |
+| `typing` | Selected annotation and typing helpers | Integrated upstream; partial |
+| `collections` | `Counter` and other selected collection types | Integrated upstream; partial |
+| `json` | JSON encoding and decoding | Integrated upstream; selected functionality |
+| `numpy` | Arrays, `arange` and selected numerical operations | CodeRoom integration; educational subset |
+| `numpy.random` | `RandomState`, seeding and selected random generation functions | CodeRoom integration; partial; see its [notes](src/lib/numpy/random/README.md) |
+| `spreadsheet` | Integration with a host-provided spreadsheet | CodeRoom integration; host-dependent, not a standalone CPython spreadsheet library |
+
+## Comparison with official Skulpt
+
+This comparison is against the integrated official Skulpt commit [714db3de58c1594b8bc1921ec19e98fa64363476](https://github.com/skulpt/skulpt/commit/714db3de58c1594b8bc1921ec19e98fa64363476), dated December 10, 2026, not against later upstream changes. It describes repository contents, not a general ranking.
+
+| Area | Official Skulpt at integrated commit | CodeRoom Python 3 CE |
+| --- | --- | --- |
+| `abc` | Placeholder that reports the module is unsupported | Partial implementation with abstract-method checks |
+| `enum`, `statistics` | No module at the corresponding paths | Compact partial implementations |
+| NumPy, NumPy random | No modules at the corresponding paths | Educational NumPy subset and partial `numpy.random` integration |
+| Spreadsheet | No module at the corresponding path | Host-dependent spreadsheet integration |
+| Boolean expressions and suspensions | Compiler without the CodeRoom temporary-handling change | Fix for BoolOp temporaries across suspensions, with regression test |
+| HTTP credentials | Upstream request behavior | Removes automatic forwarding of host authorization credentials |
+| `typing`, `dataclasses`, `json`, `collections` | Present in the integrated upstream | Retained from upstream |
+
+## Python examples
+
+Each example is independent and can be run in the distribution's Python 3 environment.
+
+### Modern object-oriented programming
+
+```python
+from abc import ABC, abstractmethod
+from dataclasses import dataclass
+from enum import Enum
+
+class Subject(Enum):
+    MATH = "Mathematics"
+
+class Activity(ABC):
+    @abstractmethod
+    def describe(self):
+        pass
+
+@dataclass
+class Lesson(Activity):
+    title: str
+    subject: Subject
+
+    def describe(self):
+        return self.subject.value + ": " + self.title
+
+lesson = Lesson("Exploring shapes", Subject.MATH)
+print(lesson.describe())
 ```
+
+### Statistics and data analysis
+
+```python
+from collections import Counter
+from statistics import mean, median
+
+scores = [3, 4, 4, 5, 4]
+print("Mean:", mean(scores))
+print("Median:", median(scores))
+print("Counts:", Counter(scores).most_common())
+```
+
+### Numerical computing
+
+```python
+import numpy as np
+
+values = np.array([1, 2, 3])
+steps = np.arange(3)
+print("Values:", values)
+print("Steps:", steps)
+print("Twice the values:", values * 2)
+print("Combined:", values + steps)
+```
+
+## Compatibility and limitations
+
+- This is not a complete CPython implementation; only selected Python 3 language features and standard library functionality are available.
+- Structural pattern matching (`match`/`case`) and assignment expressions (`:=`) are not supported.
+- General `pip` package installation is not supported. Libraries must be implemented or supplied by the embedding environment.
+- NumPy is an educational subset; APIs and behavior are not fully compatible with NumPy for CPython.
+- The browser-specific execution environment and host-provided integrations differ from a local Python installation. Availability of platform features depends on the host.
+
+## Building and embedding
+
+### Installation and dependencies
+
+Clone this repository and install Node.js and npm. From the repository directory, install the dependencies listed in `package.json`:
+
+```sh
+npm install
+```
+
+### Build and test
+
+```sh
+npm run build
+npm test
+```
+
+`npm run dist` runs the build, tests and documentation generation and copies distribution files to the documentation tree. The build produces `dist/skulpt.min.js` and `dist/skulpt-stdlib.js`. For development, `npm run devbuild` produces a development build; see [HACKING.md](HACKING.md) for further development and contribution guidance.
+
+### JavaScript embedding
+
+Load `dist/skulpt.min.js` followed by `dist/skulpt-stdlib.js` in your page. Configure Python 3 mode and supply output and module-reading callbacks:
+
+```html
+<script src="dist/skulpt.min.js"></script>
+<script src="dist/skulpt-stdlib.js"></script>
+<script>
 Sk.configure({
-    .... other settings
-    __future__: Sk.python3
+    __future__: Sk.python3,
+    output: text => console.log(text),
+    read: name => {
+        if (!Sk.builtinFiles || Sk.builtinFiles.files[name] === undefined) {
+            throw new Error("Module file not found: " + name);
+        }
+        return Sk.builtinFiles.files[name];
+    }
 });
+Sk.misceval.asyncToPromise(() =>
+    Sk.importMainWithBody("<stdin>", false, "print('Hello from Python')", true)
+).catch(error => console.error(error.toString()));
+</script>
 ```
 
-## How can I help?
+Paths are relative to the hosting page. More examples are in [example/](example/). The [previous README](UPSTREAM_README.md) is preserved as historical upstream-oriented documentation; some of its statements are outdated.
 
-Welcome to the Skulpt developer community! We welcome new developers of all levels and abilities. Check out the ideas list below. And then some practical things for getting started after that.
+## Release history
 
-### Ideas List
+The intended distribution designation is **CodeRoom Skulpt 2026.12**, independent of the official Skulpt version number. See the [CodeRoom changelog](CODEROOM_CHANGELOG.md) for the integration, extensions and known limitations.
 
-1. Python 3 -- see above.
+## Credits and license
 
-1. Expand the skulpt standard library to include more modules from the CPython standard library.  So far we have math, random, turtle, time (partial) random (partial) urllib (partial) unittest, image, DOM (partial) and re (partial).  Any of the partial modules could be completed, or many other CPython modules could be added.  Potential new modules from the standard library include:  functools, itertools, collections, datetime, operator, and string.  Many of these would be relatively easy projects for a less experienced student to take on.
+CodeRoom Python 3 CE depends on the [original Skulpt project](https://github.com/skulpt/skulpt) and the extensive work of its authors and [contributors](https://github.com/skulpt/skulpt/graphs/contributors). Skulpt was started by Scott Graham and maintained by Brad Miller with core contributors including Albert-Jan Nijburg, Scott Rixner and Meredydd Luff. We gratefully acknowledge their work and the many contributors recorded in the project history. CodeRoom-specific additions are identified above and in the changelog.
 
-2. Over time we have had numerous requests for more advanced Python modules to be included in Skulpt.  These include, portions of matplotlib, tkinter, and numpy.  These are much more challenging because they contain C code in their implementation, but if a reasonable subset could be implemented in Javascript this would make it much easier to directly add many more python modules that rely on these three.  In addition, it would allow for skulpt to potentially be used in teaching an even broader set of topics.
-
-3. Expand and clean up the foreign function API.  This API is critical for implementing parts of the standard library.
-
-4. Do a better job of supporting Python3 semantics, but make Python2/Python3 behavior configurable with a single flag. Sk.python3 is already there for this purpose.  Another positive step in this direction would be to update our grammar to Python2.7.  Updating the grammar would allow us to add set literals, dictionary comprehensions, and other features present in 2.7.x and Python 3.3.x.  This would be an excellent project for a student interested in language design, parsing, and the use of abstract syntax trees.
-
-6. Make fully workable, and expand support for DOM access as part of the standard library.
-
-7. Expand and improve overall language coverage.   Currently Skulpt does an excellent job of meeting the 80/20 rule.  We cover the vast majority of the language features used by the 80% (maybe even 90%) of the code.  But there are builtins that are not implemented at all, and there are builtins with only partial implementations.  
-
-8. Implement the hooks for a debugger. This may be a half step towards 1 or may be in a completely different direction, but allowing students to debug line by line a program they have written would have some real benefit.
-
-### Building Skulpt
-
-Building Skulpt is straightforward:
-
-1. Clone the repository from GitHub, ideally using your own fork if you're planning on making any contributions
-2. Install node.js
-3. Install the required dependencies using `npm install`
-4. Navigate to the repository and run `npm run dist`
-5. The tests should run and you will find `skulpt.min.js` and `skulpt-stdlib.js` in the `dist` folder
-
-
-### Contributing
-
-There is plenty of work still to do in making improvements to Skulpt.  If you would like to contribute
-
-1. Create a Github account if you don't already have one
-2. Create a Fork of the Skulpt repository -- This will make a clone of the repository in your account.  **DO NOT** clone this one.  Once you've made the fork you will clone the forked version in your account to your local machine for development.
-3. Read the HACKING.md file to get the "lay of the land".  If you plan to work on creating  a module then you may also find this [blog post](https://reputablejournal.com/2011/03/18/adding-a-module.html) helpful.
-4. Check the issues list for something to do.
-5. Follow the instructions above to get skulpt building
-6. Fix or add your own features.  Commit and push to your forked version of the repository.  When everything is tested and ready to be incorporated into the master version...
-7. Make a Pull Request to get your feature(s) added to the main repository.
-
-
-## Community
-
-Check out the mailing list:  https://groups.google.com/forum/?fromgroups#!forum/skulpt
-
-## Acknowledgements
-
-As time goes on its getting more dangerous to try to acknowledge everyone who has contributed to the project.  And, after all, this is git, so their names are all in the historical record.  But there are a few to call out.
-
-* First and foremost to Scott Graham for starting the original project.
-* Bob Lacatena for lots of work on Python longs
-* Charles Severence for bug fixes and the re module.
-* Leszek Swirski and Meredydd Luff for Suspensions
-* Albert-Jan Nijburg for countless bug fixes and process improvements
-* Ben Wheeler for the new and improved turtle module
-* Scott Rixner and students for many bug fixes and improvements
-* Of course, The complete list is here:  https://github.com/skulpt/skulpt/graphs/contributors
+The existing [LICENSE](LICENSE) and all applicable copyright and license notices remain unchanged; consult those files for the complete terms.
