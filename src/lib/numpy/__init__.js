@@ -241,7 +241,7 @@ var $builtinmodule = function (name) {
     };
 
     numpy.prototype.arange = function (start, stop, step) {
-      if (step === undefined)
+      if (step === undefined || step === null)
         step = 1.0;
 
       start *= 1.0;
@@ -249,7 +249,10 @@ var $builtinmodule = function (name) {
       step *= 1.0;
 
       var res = [];
-      for (var i = start; i < stop; i += step) {
+      if (step === 0) {
+        throw new Sk.builtin.ValueError("arange: step must not be zero");
+      }
+      for (var i = start; step > 0 ? i < stop : i > stop; i += step) {
         res.push(i);
       }
 
@@ -1666,6 +1669,7 @@ var $builtinmodule = function (name) {
 
     var mod = {};
 
+
     // doc string for numpy module
     mod.__doc__ = new Sk.builtin.str('\nNumPy\n=====\n\nProvides\n  1. An array object of arbitrary homogeneous items\n  2. Fast mathematical operations over arrays\n  3. Linear Algebra, Fourier Transforms, Random Number Generation\n\nHow to use the documentation\n----------------------------\nDocumentation is available in two forms: docstrings provided\nwith the code, and a loose standing reference guide, available from\n`the NumPy homepage <http://www.scipy.org>`_.\n\nWe recommend exploring the docstrings using\n`IPython <http://ipython.scipy.org>`_, an advanced Python shell with\nTAB-completion and introspection capabilities.  See below for further\ninstructions.\n\nThe docstring examples assume that `numpy` has been imported as `np`::\n\n  >>> import numpy as np\n\nCode snippets are indicated by three greater-than signs::\n\n  >>> x = 42\n  >>> x = x + 1\n\nUse the built-in ``help`` function to view a function\'s docstring::\n\n  >>> help(np.sort)\n  ... # doctest: +SKIP\n\nFor some objects, ``np.info(obj)`` may provide additional help.  This is\nparticularly true if you see the line "Help on ufunc object:" at the top\nof the help() page.  Ufuncs are implemented in C, not Python, for speed.\nThe native Python help() does not know how to view their help, but our\nnp.info() function does.\n\nTo search for documents containing a keyword, do::\n\n  >>> np.lookfor(\'keyword\')\n  ... # doctest: +SKIP\n\nGeneral-purpose documents like a glossary and help on the basic concepts\nof numpy are available under the ``doc`` sub-module::\n\n  >>> from numpy import doc\n  >>> help(doc)\n  ... # doctest: +SKIP\n\nAvailable subpackages\n---------------------\ndoc\n    Topical documentation on broadcasting, indexing, etc.\nlib\n    Basic functions used by several sub-packages.\nrandom\n    Core Random Tools\nlinalg\n    Core Linear Algebra Tools\nfft\n    Core FFT routines\npolynomial\n    Polynomial tools\ntesting\n    Numpy testing tools\nf2py\n    Fortran to Python Interface Generator.\ndistutils\n    Enhancements to distutils with support for\n    Fortran compilers support and more.\n\nUtilities\n---------\ntest\n    Run numpy unittests\nshow_config\n    Show numpy build configuration\ndual\n    Overwrite certain functions with high-performance Scipy tools\nmatlib\n    Make everything matrices.\n__version__\n    Numpy version string\n\nViewing documentation using IPython\n-----------------------------------\nStart IPython with the NumPy profile (``ipython -p numpy``), which will\nimport `numpy` under the alias `np`.  Then, use the ``cpaste`` command to\npaste examples into the shell.  To see which functions are available in\n`numpy`, type ``np.<TAB>`` (where ``<TAB>`` refers to the TAB key), or use\n``np.*cos*?<ENTER>`` (where ``<ENTER>`` refers to the ENTER key) to narrow\ndown the list.  To view the docstring for a function, use\n``np.cos?<ENTER>`` (to view the docstring) and ``np.cos??<ENTER>`` (to view\nthe source code).\n\nCopies vs. in-place operation\n-----------------------------\nMost of the functions in `numpy` return a copy of the array argument\n(e.g., `np.sort`).  In-place versions of these functions are often\navailable as array methods, i.e. ``x = np.array([1,2,3]); x.sort()``.\nExceptions to this rule are documented.\n\n');
 
@@ -1938,10 +1942,12 @@ var $builtinmodule = function (name) {
       converted to the nearest compatible Python type.
     */
     $loc.tolist = new Sk.builtin.func(function (self) {
-        var ndarrayJs = Sk.ffi.remapToJs(self);
-        var list = tolist(ndarrayJs.buffer, ndarrayJs.shape, ndarrayJs.strides, ndarrayJs.dtype);
-
-        return list;
+        return tolist(
+            PyArray_DATA(self),
+            PyArray_DIMS(self),
+            PyArray_STRIDES(self),
+            PyArray_DESCR(self)
+        );
     });
 
     $loc.reshape = new Sk.builtin.func(function (self, shape, order) {
@@ -2070,7 +2076,7 @@ var $builtinmodule = function (name) {
 
     $loc.__getitem__ = new Sk.builtin.func(function (self, index) {
       Sk.builtin.pyCheckArgs("[]", arguments, 2, 2);
-      var ndarrayJs = Sk.ffi.remapToJs(self);
+      var ndarrayJs = self.v;
       var _index; // current index
       var _buffer; // buffer as python type
       var buffer_internal; // buffer als js array
@@ -2110,7 +2116,7 @@ var $builtinmodule = function (name) {
         }
       } else if (index instanceof Sk.builtin.tuple) {
         // index like [1,3]
-        var keyJs = Sk.ffi.remapToJs(index);
+        var keyJs = index.v.map(function (item) { return Sk.ffi.remapToJs(item); });
         if (keyJs.length != PyArray_NDIM(self)) {
             throw new Sk.builtin.ValueError('Tuple must contain values for all dimensions');
         }
@@ -2141,7 +2147,7 @@ var $builtinmodule = function (name) {
     });
 
     $loc.__setitem__ = new Sk.builtin.func(function (self, index, value) {
-      var ndarrayJs = Sk.ffi.remapToJs(self);
+      var ndarrayJs = self.v;
       Sk.builtin.pyCheckArgs("[]", arguments, 3, 3);
       if (Sk.builtin.checkInt(index)) {
         var _offset = Sk.ffi.remapToJs(index);
@@ -2228,7 +2234,7 @@ var $builtinmodule = function (name) {
           _buffer = [];
           for (i = 0, len = lhs.length; i < len; i++) {
             //_buffer[i] = operation(lhs[i], rhs[i]);
-            _buffer[i] = Sk.abstr.binary_op_(lhs[i], rhs[i], operation);
+            _buffer[i] = Sk.abstr.numberBinOp(lhs[i], rhs[i], operation);
           }
         } else {
           lhs = PyArray_DATA(self);
@@ -2258,7 +2264,7 @@ var $builtinmodule = function (name) {
               lhs = PyArray_DATA(self);
               rhs = PyArray_DATA(other);
               for (i = 0, len = lhs.length; i < len; i++) {
-                lhs[i] = Sk.abstr.binary_op_(lhs[i], rhs[i], operation);
+            lhs[i] = Sk.abstr.numberBinOp(lhs[i], rhs[i], operation);
               }
             } else {
               lhs = PyArray_DATA(self);
@@ -2699,18 +2705,19 @@ var $builtinmodule = function (name) {
     var stop_num;
     var step_num;
 
-    if (stop === undefined && step === undefined) {
-      start_num = Sk.builtin.asnum$(0);
-      stop_num = Sk.builtin.asnum$(start);
-      step_num = Sk.builtin.asnum$(1);
-    } else if (step === undefined) {
-      start_num = Sk.builtin.asnum$(start);
-      stop_num = Sk.builtin.asnum$(stop);
-      step_num = Sk.builtin.asnum$(1);
-    } else {
-      start_num = Sk.builtin.asnum$(start);
-      stop_num = Sk.builtin.asnum$(stop);
-      step_num = Sk.builtin.asnum$(step);
+    start_num = Sk.builtin.asnum$(start);
+    stop_num = stop === undefined || stop === null || Sk.builtin.checkNone(stop)
+      ? start_num
+      : Sk.builtin.asnum$(stop);
+    step_num = step === undefined || step === null || Sk.builtin.checkNone(step)
+      ? 1
+      : Sk.builtin.asnum$(step);
+
+    // Normalize omitted/None arguments before converting any values. The
+    // one-argument form uses start as stop and starts the range at zero.
+    if (stop === undefined || stop === null || Sk.builtin.checkNone(stop)) {
+      stop_num = start_num;
+      start_num = 0;
     }
 
     // set to float
@@ -2721,24 +2728,24 @@ var $builtinmodule = function (name) {
         dtype = Sk.builtin.float_;
     }
 
-    // return ndarray
     var arange_buffer = np.arange(start_num, stop_num, step_num);
-    // apply dtype casting function, if it has been provided
     if (dtype && Sk.builtin.checkClass(dtype)) {
-      for (i = 0; i < arange_buffer.length; i++) {
-        arange_buffer[i] = Sk.misceval.callsim(dtype, arange_buffer[i]);
+      for (var i = 0; i < arange_buffer.length; i++) {
+        arange_buffer[i] = Sk.misceval.callsim(dtype,
+          new Sk.builtin.float_(arange_buffer[i]));
       }
     }
 
-    buffer = Sk.builtin.list(arange_buffer);
-    var shape = new Sk.builtin.tuple([arange_buffer.length]);
-    return Sk.misceval.callsim(mod[CLASS_NDARRAY], shape, dtype,
-      buffer);
+    return Sk.misceval.callsim(
+      mod.array,
+      new Sk.builtin.list(arange_buffer),
+      dtype
+    );
   };
 
   arange_f.co_varnames = ['start', 'stop', 'step', 'dtype'];
   arange_f
-    .$defaults = [0, 1, 1, Sk.builtin.none.none$];
+    .$defaults = [Sk.builtin.none.none$, Sk.builtin.none.none$, Sk.builtin.none.none$, Sk.builtin.none.none$];
   mod.arange = new Sk.builtin
     .func(arange_f);
 
@@ -3449,5 +3456,7 @@ var $builtinmodule = function (name) {
       "arctan2 is not yet implemented");
   });
   mod.asarray = new Sk.builtin.func(array_f);
+  Sk.importModule('numpy.random');
+  mod.random = Sk.sysmodules.mp$subscript(new Sk.builtin.str('numpy.random'));
   return mod;
 };

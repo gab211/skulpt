@@ -795,7 +795,7 @@ var $builtinmodule = function(name) {
             self.poisson_lam_max = new Sk.builtin.int_(Math.pow(2, 53) - 1);
 
             self.lock = null; // Todo self.lock = Lock()
-            Sk.misceval.callsim(self.seed, self, seed); // self.seed(seed);
+            Sk.misceval.callsim(Sk.abstr.gattr(self, new Sk.builtin.str('seed')), seed);
         };
         js__init__.co_varnames = ['self', 'seed'];
         js__init__.$defaults = [Sk.builtin.none.none$];
@@ -1102,9 +1102,6 @@ var $builtinmodule = function(name) {
             return Sk.misceval.callsim(self.standard_normal, self, args);
         });
 
-        $loc.tp$getattr = Sk.builtin.object.prototype.GenericGetAttr;
-
-        $loc.tp$setattr = Sk.builtin.object.prototype.GenericSetAttr;
     };
 
 
@@ -1116,14 +1113,14 @@ var $builtinmodule = function(name) {
     mod._rand = Sk.misceval.callsim(mod[CLASS_RANDOMSTATE]);
 
     // map _rand.rand
-    mod.rand = Sk.abstr.gattr(mod._rand, 'rand', true);
-    mod.seed = Sk.abstr.gattr(mod._rand, 'seed', true);
-    mod.random_sample = Sk.abstr.gattr(mod._rand, 'random_sample', true);
+    mod.rand = Sk.abstr.gattr(mod._rand, new Sk.builtin.str('rand'));
+    mod.seed = Sk.abstr.gattr(mod._rand, new Sk.builtin.str('seed'));
+    mod.random_sample = Sk.abstr.gattr(mod._rand, new Sk.builtin.str('random_sample'));
     mod.random = mod.random_sample;
     mod.sample = mod.random_sample;
-    mod.binomial = Sk.abstr.gattr(mod._rand, 'binomial', true);
-    mod.randint = Sk.abstr.gattr(mod._rand, 'randint', true);
-    mod.random_integers = Sk.abstr.gattr(mod._rand, 'random_integers', true);
+    mod.binomial = Sk.abstr.gattr(mod._rand, new Sk.builtin.str('binomial'));
+    mod.randint = Sk.abstr.gattr(mod._rand, new Sk.builtin.str('randint'));
+    mod.random_integers = Sk.abstr.gattr(mod._rand, new Sk.builtin.str('random_integers'));
 
 
     return mod;
