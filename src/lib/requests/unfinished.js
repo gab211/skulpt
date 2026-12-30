@@ -120,12 +120,6 @@ var $builtinmodule = function (name) {
         var config = {
             mode: 'cors'
         };
-        if(window.systemAuthorization != null)
-        {
-            config.headers = {
-                Authorization: 'Basic ' + window.systemAuthorization
-            }
-        }
         var status = 0;
 
         return new Sk.misceval.promiseToSuspension(fetch(url.v, config)
@@ -166,14 +160,7 @@ var $builtinmodule = function (name) {
             mode: 'cors',
             body: JSON.stringify(data)
         };
-        if(window.systemAuthorization != null)
-        {
-            config.headers = {
-                Authorization: 'Basic ' + window.systemAuthorization
-            }
-        }
         return new Sk.misceval.promiseToSuspension(fetch(url.v, config).then((r) => r.text()).then((r) => Sk.ffi.remapToPy(r)));
-
     });
 
 
