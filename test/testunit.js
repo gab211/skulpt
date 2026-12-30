@@ -35,6 +35,12 @@ function test (python3, opt, module = undefined) {
         __future__: pyver
     });
 
+    if (python3) {
+        Sk.builtins.start_test = new Sk.builtin.func(function () {
+            Sk.yieldLimit = -1;
+        });
+    }
+
     // Test each existing unit test file
     var files = fs.readdirSync(dir);
     var modules = [];
@@ -87,7 +93,13 @@ function test (python3, opt, module = undefined) {
         // Run test
         Sk.misceval.asyncToPromise(function() {
             return Sk.importMain(test[1], false, true);
-        }).then(function () {
+        }, {"Sk.yield": function (suspension) {
+            return new Promise(function (resolve) {
+                setTimeout(function () {
+                    resolve(suspension.resume());
+                }, 0);
+            });
+        }}).then(function () {
             var found;
 
             // Print results

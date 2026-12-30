@@ -795,6 +795,9 @@ Compiler.prototype.cboolop = function (e) {
         expres = this.vexpr(s[i]);
         if (i === 0) {
             retval = this._gr("boolopsucc", expres);
+            if (this.u.canSuspend) {
+                this.u.tempsToSave.push(retval);
+            }
         }
         out(retval, "=", expres, ";");
         jtype.call(this, expres, end);
